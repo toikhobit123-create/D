@@ -160,6 +160,8 @@ data class CombatState(
     val playerChampionCostReductionEverywhere: Int = 0,
     val enemyDeckTrapsCount: Int = 0,
     val playerSlainCount: Int = 0,
+    val leveledUpPlayerChampionIds: Set<String> = emptySet(),
+    val leveledUpEnemyChampionIds: Set<String> = emptySet(),
     val pendingTransformChoice: PendingFollowerTransform? = null,
     val pendingHandShuffleChoice: PendingHandShuffleChoice? = null,
 

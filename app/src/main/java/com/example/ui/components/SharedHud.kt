@@ -675,6 +675,7 @@ fun TacticalManaActionColumn(
                     Surface(
                         modifier = Modifier
                             .size(48.dp)
+                            .testTag("cancel_attack_button")
                             .clickable(
                                 enabled = isPlayerPriority && combat.spellStack.isEmpty(),
                                 onClick = onCancelAttack
@@ -690,6 +691,112 @@ fun TacticalManaActionColumn(
                                 tint = SemanticDanger,
                                 modifier = Modifier.size(18.dp)
                             )
+                        }
+                    }
+                    if (combat.enemyHasAttackToken) {
+                        Surface(
+                            modifier = Modifier
+                                .width(30.dp)
+                                .height(48.dp)
+                                .testTag("hud_enemy_attack_badge"),
+                            shape = RoundedCornerShape(GameRadius.control),
+                            color = SemanticDanger.copy(alpha = 0.14f),
+                            border = BorderStroke(1.dp, SemanticDanger.copy(alpha = 0.65f))
+                        ) {
+                            Column(
+                                modifier = Modifier.fillMaxSize(),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Gavel,
+                                    contentDescription = "Địch công",
+                                    tint = SemanticDanger,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Text(
+                                    text = "ĐỊCH",
+                                    fontFamily = PlusJakartaSansFamily,
+                                    fontSize = 7.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = SemanticDanger,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
+                } else if (combat.playerHasAttackToken && combat.enemyHasAttackToken) {
+                    // Song song hai huy hiệu vàng – đỏ khi cả hai bên cùng có Kiếm Tấn Công
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(3.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Surface(
+                            modifier = Modifier
+                                .size(48.dp)
+                                .then(
+                                    if (canInitiateAttack) {
+                                        Modifier
+                                            .testTag("enter_attack_button")
+                                            .clickable(onClick = onEnterAttack)
+                                    } else {
+                                        Modifier.testTag("hud_player_attack_badge")
+                                    }
+                                ),
+                            shape = RoundedCornerShape(GameRadius.control),
+                            color = if (canInitiateAttack) AccentGold.copy(alpha = 0.22f) else AccentGold.copy(alpha = 0.10f),
+                            border = BorderStroke(1.2.dp, AccentGold)
+                        ) {
+                            Column(
+                                modifier = Modifier.fillMaxSize(),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Gavel,
+                                    contentDescription = "Lượt công",
+                                    tint = AccentGold,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = "BẠN",
+                                    fontFamily = PlusJakartaSansFamily,
+                                    fontSize = 7.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = AccentGold,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                        Surface(
+                            modifier = Modifier
+                                .width(30.dp)
+                                .height(48.dp)
+                                .testTag("hud_enemy_attack_badge"),
+                            shape = RoundedCornerShape(GameRadius.control),
+                            color = SemanticDanger.copy(alpha = 0.14f),
+                            border = BorderStroke(1.2.dp, SemanticDanger.copy(alpha = 0.70f))
+                        ) {
+                            Column(
+                                modifier = Modifier.fillMaxSize(),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Gavel,
+                                    contentDescription = "Địch công",
+                                    tint = SemanticDanger,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Text(
+                                    text = "ĐỊCH",
+                                    fontFamily = PlusJakartaSansFamily,
+                                    fontSize = 7.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = SemanticDanger,
+                                    maxLines = 1
+                                )
+                            }
                         }
                     }
                 } else {
@@ -708,14 +815,19 @@ fun TacticalManaActionColumn(
                         combat.enemyHasAttackToken -> "Địch công"
                         else -> "Hết công"
                     }
+                    val badgeTag = when {
+                        canInitiateAttack -> "enter_attack_button"
+                        combat.playerHasAttackToken -> "hud_player_attack_badge"
+                        combat.enemyHasAttackToken -> "hud_enemy_attack_badge"
+                        else -> "hud_exhausted_attack_badge"
+                    }
                     Surface(
                         modifier = Modifier
                             .size(48.dp)
+                            .testTag(badgeTag)
                             .then(
                                 if (canInitiateAttack) {
-                                    Modifier
-                                        .testTag("enter_attack_button")
-                                        .clickable(onClick = onEnterAttack)
+                                    Modifier.clickable(onClick = onEnterAttack)
                                 } else Modifier
                             ),
                         shape = RoundedCornerShape(GameRadius.control),

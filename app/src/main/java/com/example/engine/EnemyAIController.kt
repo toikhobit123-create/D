@@ -457,6 +457,19 @@ object EnemyAIController {
             }
         }
 
+        // Bước 1.8 – Khi cả hai bên cùng có Kiếm Tấn Công (vd: bạn vừa Tập Hợp trong lượt địch),
+        // AI đánh giá lại bàn đấu; nếu có sẵn quân đủ sức tấn công có lợi, ưu tiên đánh phủ đầu ngay thay vì triệu hồi thêm quân.
+        if (state.enemyHasAttackToken && state.playerHasAttackToken) {
+            val eligibleAttackers = state.enemyBoard.filter { it.canAttack }
+            if (eligibleAttackers.isNotEmpty()) {
+                val chosenAttackers = selectProfitableAttackers(eligibleAttackers, state)
+                if (chosenAttackers.isNotEmpty()) {
+                    logs.add("Cả hai bên cùng giữ Kiếm Tấn Công — AI ưu tiên tấn công phủ đầu!")
+                    return launchEnemyAttack(state, chosenAttackers.map { it.instanceId }, logs)
+                }
+            }
+        }
+
         // Bước 2 – Phát triển Bàn đấu (Board Development) theo công thức PlayValue
         if (state.enemyBoard.size < 6) {
             val enemyRegularAvail = state.enemyMana.coerceIn(0, 10)

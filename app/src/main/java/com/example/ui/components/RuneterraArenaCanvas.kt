@@ -1130,17 +1130,17 @@ fun RightManaActionDial(
             }
         }
 
-        // SHOULDER: Cancel Attack X button (rendered alongside Attack Token without overlap)
+        // SHOULDER: Cancel Attack X button (placed horizontally left of Player gold sword if Enemy still has red sword on top half)
         if (combat.phase == CombatPhase.COMBAT_DECLARE_ATTACK_PHASE) {
-            val cancelYOffset = if (combat.enemyHasAttackToken && !combat.playerHasAttackToken) {
-                dialHeight * 0.27f
-            } else {
-                -dialHeight * 0.27f
+            val (cancelXOffset, cancelYOffset) = when {
+                combat.enemyHasAttackToken && combat.playerHasAttackToken -> (-68).dp to (dialHeight * 0.27f)
+                combat.enemyHasAttackToken -> (-44).dp to (dialHeight * 0.27f)
+                else -> (-44).dp to (-dialHeight * 0.27f)
             }
             Surface(
                 modifier = Modifier
                     .align(Alignment.CenterStart)
-                    .offset(x = (-44).dp, y = cancelYOffset)
+                    .offset(x = cancelXOffset, y = cancelYOffset)
                     .size(48.dp)
                     .testTag("cancel_attack_button")
                     .clickable(enabled = isPlayerPriority && combat.spellStack.isEmpty(), onClick = onCancelAttack),
@@ -1160,171 +1160,55 @@ fun RightManaActionDial(
             }
         }
 
-        // Glowing Orange-Gold Attack Token Sword Icon
-        run {
-            val isPlayerToken = combat.playerHasAttackToken
-            val isEnemyToken = combat.enemyHasAttackToken
-            val tokenScale = if (isPlayerToken || isEnemyToken) pulseScale else 1f
-            val verticalOffset = when {
-                isPlayerToken -> dialHeight * 0.26f
-                isEnemyToken -> -dialHeight * 0.26f
-                else -> 0.dp
-            }
-            val auraColor = when {
-                isPlayerToken -> HextechGoldBright.copy(alpha = 0.55f)
-                isEnemyToken -> CrimsonNexus.copy(alpha = 0.50f)
-                else -> Color.Transparent
-            }
-            val emblemBg = when {
-                isPlayerToken -> Brush.radialGradient(
-                    colors = listOf(Color(0xFFFFF4B8), Color(0xFFF59E0B), Color(0xFF78350F))
-                )
-                isEnemyToken -> Brush.radialGradient(
-                    colors = listOf(Color(0xFFFECDD3), CrimsonNexus, Color(0xFF7F1D1D))
-                )
-                else -> Brush.radialGradient(
-                    colors = listOf(Color(0xFF334155), Color(0xFF1E293B), Color(0xFF0F172A))
-                )
-            }
-            val borderStrokeColor = when {
-                isPlayerToken -> Color(0xFFFFF7CC)
-                isEnemyToken -> Color(0xFFFDA4AF)
-                else -> Color(0xFF64748B)
-            }
-            val statusText = when {
-                isPlayerToken -> "LƯỢT CÔNG"
-                isEnemyToken -> "ĐỊCH CÔNG"
-                else -> "HẾT CÔNG"
-            }
-            val statusColor = when {
-                isPlayerToken -> HextechGoldBright
-                isEnemyToken -> Color(0xFFFCA5A5)
-                else -> Color(0xFF94A3B8)
-            }
+        // Independent Attack Token Indicators along the left edge of the central Mana Dial
+        val isPlayerToken = combat.playerHasAttackToken
+        val isEnemyToken = combat.enemyHasAttackToken
 
-            Column(
+        if (isEnemyToken) {
+            AttackTokenDialBadge(
+                isActive = true,
+                isPlayer = false,
+                label = "ĐỊCH CÔNG",
+                scale = if (!isPlayerPriority) pulseScale else 1f,
                 modifier = Modifier
                     .align(Alignment.CenterStart)
-                    .offset(x = (-14).dp, y = verticalOffset)
-                    .graphicsLayer {
-                        scaleX = tokenScale
-                        scaleY = tokenScale
-                    }
-                    .minimumInteractiveComponentSize()
+                    .offset(x = (-14).dp, y = -dialHeight * 0.27f)
+                    .testTag("enemy_attack_token_badge")
+            )
+        }
+
+        if (isPlayerToken) {
+            AttackTokenDialBadge(
+                isActive = true,
+                isPlayer = true,
+                label = "LƯỢT CÔNG",
+                scale = if (canInitiateAttack) pulseScale else 1f,
+                modifier = Modifier
+                    .align(Alignment.CenterStart)
+                    .offset(x = (-14).dp, y = dialHeight * 0.27f)
                     .then(
                         if (canInitiateAttack) {
                             Modifier
                                 .testTag("enter_attack_button")
                                 .clickable(onClick = onEnterAttack)
                         } else {
-                            Modifier
+                            Modifier.testTag("player_attack_token_badge")
                         }
-                    ),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(1.dp)
-            ) {
-                Box(
-                    modifier = Modifier.size(40.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    if (isPlayerToken || isEnemyToken) {
-                        Box(
-                            modifier = Modifier
-                                .size(40.dp)
-                                .clip(CircleShape)
-                                .background(
-                                    Brush.radialGradient(
-                                        colors = listOf(auraColor, Color.Transparent)
-                                    )
-                                )
-                        )
-                    }
-                    Box(
-                        modifier = Modifier
-                            .size(36.dp)
-                            .clip(CircleShape)
-                            .background(emblemBg)
-                            .border(2.2.dp, borderStrokeColor, CircleShape),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        if (isPlayerToken || isEnemyToken) {
-                            Canvas(
-                                modifier = Modifier
-                                    .size(24.dp)
-                                    .graphicsLayer {
-                                        rotationZ = if (isPlayerToken) -35f else 145f
-                                    }
-                            ) {
-                                val sw = size.width
-                                val sh = size.height
-                                val bladeColor = if (isPlayerToken) Color(0xFF1F1202) else ParchmentWhite
-                                val hiltColor = if (isPlayerToken) Color(0xFF5C2D05) else Color(0xFFFDE68A)
-                                val bladePath = Path().apply {
-                                    moveTo(sw * 0.50f, sh * 0.06f)
-                                    lineTo(sw * 0.62f, sh * 0.24f)
-                                    lineTo(sw * 0.58f, sh * 0.68f)
-                                    lineTo(sw * 0.42f, sh * 0.68f)
-                                    lineTo(sw * 0.38f, sh * 0.24f)
-                                    close()
-                                }
-                                drawPath(bladePath, bladeColor)
-                                drawLine(
-                                    color = if (isPlayerToken) Color(0xFFFFE082) else Color(0xFFFCA5A5),
-                                    start = Offset(sw * 0.50f, sh * 0.16f),
-                                    end = Offset(sw * 0.50f, sh * 0.62f),
-                                    strokeWidth = sw * 0.06f,
-                                    cap = StrokeCap.Round
-                                )
-                                drawLine(
-                                    color = hiltColor,
-                                    start = Offset(sw * 0.22f, sh * 0.69f),
-                                    end = Offset(sw * 0.78f, sh * 0.69f),
-                                    strokeWidth = sw * 0.13f,
-                                    cap = StrokeCap.Round
-                                )
-                                drawLine(
-                                    color = hiltColor,
-                                    start = Offset(sw * 0.50f, sh * 0.70f),
-                                    end = Offset(sw * 0.50f, sh * 0.89f),
-                                    strokeWidth = sw * 0.11f,
-                                    cap = StrokeCap.Round
-                                )
-                                drawCircle(
-                                    color = bladeColor,
-                                    radius = sw * 0.09f,
-                                    center = Offset(sw * 0.50f, sh * 0.91f)
-                                )
-                            }
-                        } else {
-                            Icon(
-                                imageVector = Icons.Default.Shield,
-                                contentDescription = "Hết Thẻ Tấn Công",
-                                tint = MutedSilver,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-                    }
-                }
-
-                Surface(
-                    shape = RoundedCornerShape(6.dp),
-                    color = Color(0xF00B1322),
-                    border = BorderStroke(1.1.dp, borderStrokeColor.copy(alpha = 0.85f)),
-                    shadowElevation = 4.dp
-                ) {
-                    Text(
-                        text = statusText,
-                        fontSize = 8.sp,
-                        lineHeight = 10.sp,
-                        fontWeight = FontWeight.Black,
-                        color = statusColor,
-                        letterSpacing = 0.4.sp,
-                        maxLines = 1,
-                        softWrap = false,
-                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.5.dp)
                     )
-                }
-            }
+            )
+        }
+
+        if (!isPlayerToken && !isEnemyToken) {
+            AttackTokenDialBadge(
+                isActive = false,
+                isPlayer = false,
+                label = "HẾT CÔNG",
+                scale = 1f,
+                modifier = Modifier
+                    .align(Alignment.CenterStart)
+                    .offset(x = (-14).dp, y = 0.dp)
+                    .testTag("exhausted_attack_token_badge")
+            )
         }
 
         // BOTTOM ARC PLAQUE: Opaque obsidian + gold plate supporting 10 regular gems (max 10 including milestones) and 3 violet Spell Mana gems
@@ -1708,3 +1592,153 @@ fun RightManaActionDial(
         }
     }
 }
+
+@Composable
+private fun AttackTokenDialBadge(
+    isActive: Boolean,
+    isPlayer: Boolean,
+    label: String,
+    scale: Float,
+    modifier: Modifier = Modifier
+) {
+    val auraColor = when {
+        !isActive -> Color.Transparent
+        isPlayer -> HextechGoldBright.copy(alpha = 0.58f)
+        else -> CrimsonNexus.copy(alpha = 0.54f)
+    }
+    val emblemBg = when {
+        !isActive -> Brush.radialGradient(
+            colors = listOf(Color(0xFF334155), Color(0xFF1E293B), Color(0xFF0F172A))
+        )
+        isPlayer -> Brush.radialGradient(
+            colors = listOf(Color(0xFFFFF4B8), Color(0xFFF59E0B), Color(0xFF78350F))
+        )
+        else -> Brush.radialGradient(
+            colors = listOf(Color(0xFFFECDD3), CrimsonNexus, Color(0xFF7F1D1D))
+        )
+    }
+    val borderStrokeColor = when {
+        !isActive -> Color(0xFF64748B)
+        isPlayer -> Color(0xFFFFF7CC)
+        else -> Color(0xFFFDA4AF)
+    }
+    val statusColor = when {
+        !isActive -> Color(0xFF94A3B8)
+        isPlayer -> HextechGoldBright
+        else -> Color(0xFFFCA5A5)
+    }
+
+    Column(
+        modifier = modifier
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
+            .minimumInteractiveComponentSize(),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(1.dp)
+    ) {
+        Box(
+            modifier = Modifier.size(40.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            if (isActive) {
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .background(
+                            Brush.radialGradient(
+                                colors = listOf(auraColor, Color.Transparent)
+                            )
+                        )
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .size(36.dp)
+                    .clip(CircleShape)
+                    .background(emblemBg)
+                    .border(2.2.dp, borderStrokeColor, CircleShape),
+                contentAlignment = Alignment.Center
+            ) {
+                if (isActive) {
+                    Canvas(
+                        modifier = Modifier
+                            .size(24.dp)
+                            .graphicsLayer {
+                                rotationZ = if (isPlayer) -35f else 145f
+                            }
+                    ) {
+                        val sw = size.width
+                        val sh = size.height
+                        val bladeColor = if (isPlayer) Color(0xFF1F1202) else ParchmentWhite
+                        val hiltColor = if (isPlayer) Color(0xFF5C2D05) else Color(0xFFFDE68A)
+                        val bladePath = Path().apply {
+                            moveTo(sw * 0.50f, sh * 0.06f)
+                            lineTo(sw * 0.62f, sh * 0.24f)
+                            lineTo(sw * 0.58f, sh * 0.68f)
+                            lineTo(sw * 0.42f, sh * 0.68f)
+                            lineTo(sw * 0.38f, sh * 0.24f)
+                            close()
+                        }
+                        drawPath(bladePath, bladeColor)
+                        drawLine(
+                            color = if (isPlayer) Color(0xFFFFE082) else Color(0xFFFCA5A5),
+                            start = Offset(sw * 0.50f, sh * 0.16f),
+                            end = Offset(sw * 0.50f, sh * 0.62f),
+                            strokeWidth = sw * 0.06f,
+                            cap = StrokeCap.Round
+                        )
+                        drawLine(
+                            color = hiltColor,
+                            start = Offset(sw * 0.22f, sh * 0.69f),
+                            end = Offset(sw * 0.78f, sh * 0.69f),
+                            strokeWidth = sw * 0.13f,
+                            cap = StrokeCap.Round
+                        )
+                        drawLine(
+                            color = hiltColor,
+                            start = Offset(sw * 0.50f, sh * 0.70f),
+                            end = Offset(sw * 0.50f, sh * 0.89f),
+                            strokeWidth = sw * 0.11f,
+                            cap = StrokeCap.Round
+                        )
+                        drawCircle(
+                            color = bladeColor,
+                            radius = sw * 0.09f,
+                            center = Offset(sw * 0.50f, sh * 0.91f)
+                        )
+                    }
+                } else {
+                    Icon(
+                        imageVector = Icons.Default.Shield,
+                        contentDescription = "Hết Thẻ Tấn Công",
+                        tint = MutedSilver,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
+        }
+
+        Surface(
+            shape = RoundedCornerShape(6.dp),
+            color = Color(0xF00B1322),
+            border = BorderStroke(1.1.dp, borderStrokeColor.copy(alpha = 0.85f)),
+            shadowElevation = 4.dp
+        ) {
+            Text(
+                text = label,
+                fontSize = 8.sp,
+                lineHeight = 10.sp,
+                fontWeight = FontWeight.Black,
+                color = statusColor,
+                letterSpacing = 0.4.sp,
+                maxLines = 1,
+                softWrap = false,
+                modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.5.dp)
+            )
+        }
+    }
+}
+

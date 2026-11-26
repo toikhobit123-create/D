@@ -1706,7 +1706,15 @@ fun CombatScreen(
                     combat.priorityHolder == PriorityHolder.ENEMY ->
                     Triple("TẤN CÔNG", "Đối thủ đang chọn quân chặn", true)
                 combat.phase == CombatPhase.MAIN_ACTION_PHASE && combat.priorityHolder == PriorityHolder.PLAYER ->
-                    Triple("TỚI LƯỢT BẠN", if (combat.playerHasAttackToken) "Bạn đang giữ Kiếm Tấn Công" else null, true)
+                    Triple(
+                        "TỚI LƯỢT BẠN",
+                        when {
+                            combat.playerHasAttackToken && combat.enemyHasAttackToken -> "Cả hai bên đều giữ Kiếm Tấn Công"
+                            combat.playerHasAttackToken -> "Bạn đang giữ Kiếm Tấn Công"
+                            else -> null
+                        },
+                        true
+                    )
                 combat.phase == CombatPhase.MAIN_ACTION_PHASE && combat.priorityHolder == PriorityHolder.ENEMY ->
                     Triple("TỚI LƯỢT ĐỐI THỦ", null, false)
                 else -> null
@@ -1822,6 +1830,7 @@ fun CombatScreen(
                 enablePressElevation = expanded,
                 showDetails = expanded || isDragging || handCard.instanceId == combat.playerHand.lastOrNull()?.instanceId,
                 isFleeting = combat.effectiveIsFleeting(handCard),
+                isLeveledUp = handCard.template.isChampion && combat.leveledUpPlayerChampionIds.contains(handCard.template.id),
                 testTag = "hand_card_${handCard.template.id}",
                 onClick = {
                     if (!expanded) {
@@ -2136,6 +2145,7 @@ fun CombatScreen(
                 descFontSize = descFontSize,
                 manaPreview = inspectPreview,
                 isFleeting = combat.effectiveIsFleeting(card),
+                isLeveledUp = card.template.isChampion && combat.leveledUpPlayerChampionIds.contains(card.template.id),
                 onPlay = {
                     triggerCardPlayOrTargeting(card, null)
                     inspectedHandCard = null

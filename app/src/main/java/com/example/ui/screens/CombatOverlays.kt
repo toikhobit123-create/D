@@ -379,7 +379,8 @@ fun HandCardInspectOverlay(
     onPlay: () -> Unit,
     onDismiss: () -> Unit,
     manaPreview: ManaPaymentPreview? = null,
-    isFleeting: Boolean = card.isFleeting
+    isFleeting: Boolean = card.isFleeting,
+    isLeveledUp: Boolean = false
 ) {
     val resolvedCanPlay = canPlay && (manaPreview?.canPlay ?: true)
     Box(
@@ -416,14 +417,28 @@ fun HandCardInspectOverlay(
                         .verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(GameSpacing.sm)
                 ) {
+                    val lvPowBonus = if (isLeveledUp && card.template.isChampion) card.template.levelUpPowerBonus else 0
+                    val lvHpBonus = if (isLeveledUp && card.template.isChampion) card.template.levelUpHealthBonus else 0
+                    val lvExtraKeywords = if (isLeveledUp && card.template.isChampion) {
+                        when (card.template.id) {
+                            "card_tryndamere" -> setOf(
+                                com.example.model.Keyword.OVERWHELM,
+                                com.example.model.Keyword.TOUGH,
+                                com.example.model.Keyword.FEARSOME
+                            )
+                            "card_nasus" -> setOf(com.example.model.Keyword.SPELLSHIELD)
+                            else -> emptySet()
+                        }
+                    } else emptySet()
                     CardTile(
                         template = card.template,
                         effectiveCost = effectiveCost,
-                        bonusPower = card.bonusPower,
-                        bonusHealth = card.bonusHealth,
+                        bonusPower = card.bonusPower + lvPowBonus,
+                        bonusHealth = card.bonusHealth + lvHpBonus,
                         attachedItems = card.attachedItems,
-                        extraKeywords = card.extraKeywords,
+                        extraKeywords = card.extraKeywords + lvExtraKeywords,
                         isFleeting = isFleeting,
+                        isLeveledUp = isLeveledUp,
                         playable = resolvedCanPlay
                     )
                     if (manaPreview != null) {
@@ -548,6 +563,16 @@ fun UnitInspectOverlay(
                             fontSize = descFontSize,
                             color = if (unit.killCount >= 3) SemanticDanger else AccentGold,
                             modifier = Modifier.testTag("unit_inspect_fiora_kills")
+                        )
+                    }
+                    if (unit.template.id == "card_viego" && !unit.isLeveledUp && !unit.isSilenced) {
+                        Text(
+                            text = "Tích lũy Thăng Cấp: ${unit.levelProgress}/20 Sức Mạnh đồng minh hy sinh",
+                            fontFamily = PlusJakartaSansFamily,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = descFontSize,
+                            color = if (unit.levelProgress >= 15) AccentIce else AccentGold,
+                            modifier = Modifier.testTag("unit_inspect_viego_progress")
                         )
                     }
                     val statusKeywords = buildList {

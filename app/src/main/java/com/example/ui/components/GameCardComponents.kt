@@ -767,6 +767,7 @@ fun HandCardView(
     enablePressElevation: Boolean = true,
     showDetails: Boolean = true,
     isFleeting: Boolean = handCard.isFleeting,
+    isLeveledUp: Boolean = false,
     testTag: String? = null,
     onClick: () -> Unit,
     onLongClick: (() -> Unit)? = null,
@@ -796,12 +797,23 @@ fun HandCardView(
 
     val borderStroke = when {
         isFocused || elevated -> BorderStroke(1.5.dp, AccentIce)
+        isLeveledUp -> BorderStroke(1.5.dp, AccentIce)
         template.isChampion -> BorderStroke(1.5.dp, AccentGold)
         template.type == CardType.CURSE -> BorderStroke(1.dp, CurseMagenta.copy(alpha = 0.7f))
         else -> BorderStroke(1.dp, BorderSubtle)
     }
 
-    val portraitRes = cardPortraitRes(template.id)
+    val lvPowBonus = if (isLeveledUp && template.isChampion) template.levelUpPowerBonus else 0
+    val lvHpBonus = if (isLeveledUp && template.isChampion) template.levelUpHealthBonus else 0
+    val lvExtraKeywords = if (isLeveledUp && template.isChampion) {
+        when (template.id) {
+            "card_tryndamere" -> setOf(Keyword.OVERWHELM, Keyword.TOUGH, Keyword.FEARSOME)
+            "card_nasus" -> setOf(Keyword.SPELLSHIELD)
+            else -> emptySet()
+        }
+    } else emptySet()
+
+    val portraitRes = championPortraitRes(template.id, isLeveledUp) ?: cardPortraitRes(template.id)
     val artHeight = cardHeight * 0.44f
     val nameFontSize = (cardWidth.value * 0.095f).coerceIn(8.5f, 11.5f).sp
     val infoFontSize = (cardWidth.value * 0.080f).coerceIn(7.4f, 9.8f).sp
@@ -840,7 +852,7 @@ fun HandCardView(
             val itemBaseHp = handCard.attachedItems.sumOf { it.bonusHealth }
             val hasModifiedCost = effectiveCost != itemBaseCost
             val hasModifiedStats = hasUnitStats &&
-                (handCard.bonusPower != itemBasePow || handCard.bonusHealth != itemBaseHp)
+                (handCard.bonusPower + lvPowBonus != itemBasePow || handCard.bonusHealth + lvHpBonus != itemBaseHp)
 
             Box(
                 modifier = Modifier
@@ -892,9 +904,27 @@ fun HandCardView(
                     )
                 }
 
+                if (isLeveledUp && showDetails) {
+                    Surface(
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(top = 3.dp, end = if (isFleeting) cardWidth * 0.20f else 3.dp)
+                            .zIndex(5f),
+                        shape = RoundedCornerShape(GameRadius.badge),
+                        color = Color(0xEE0E1A2E),
+                        border = BorderStroke(1.dp, AccentIce)
+                    ) {
+                        Text(
+                            text = "Lv2",
+                            style = statNumericStyle((tinyStatSize.value * 0.78f).coerceAtLeast(8f).sp, AccentIce),
+                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
+                        )
+                    }
+                }
+
                 if (showDetails && hasModifiedStats) {
-                    val totalPow = template.basePower + handCard.bonusPower
-                    val totalHp = template.baseHealth + handCard.bonusHealth
+                    val totalPow = template.basePower + handCard.bonusPower + lvPowBonus
+                    val totalHp = template.baseHealth + handCard.bonusHealth + lvHpBonus
                     Surface(
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
@@ -902,11 +932,11 @@ fun HandCardView(
                             .zIndex(5f),
                         shape = RoundedCornerShape(GameRadius.badge),
                         color = Color(0xEC0E1A2E),
-                        border = BorderStroke(1.dp, AccentGold)
+                        border = BorderStroke(1.dp, if (isLeveledUp) AccentIce else AccentGold)
                     ) {
                         Text(
                             text = "$totalPow|$totalHp",
-                            style = statNumericStyle(tinyStatSize, AccentGold),
+                            style = statNumericStyle(tinyStatSize, if (isLeveledUp) AccentIce else AccentGold),
                             modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
                         )
                     }
@@ -1009,8 +1039,8 @@ fun HandCardView(
                         verticalArrangement = Arrangement.SpaceBetween
                     ) {
                         if (showDetails) {
-                            val mergedKeywords = remember(template.keywords, handCard.extraKeywords) {
-                                (template.keywords + handCard.extraKeywords).toList()
+                            val mergedKeywords = remember(template.keywords, handCard.extraKeywords, lvExtraKeywords) {
+                                (template.keywords + handCard.extraKeywords + lvExtraKeywords).toList()
                             }
                             val kwHeader = if (mergedKeywords.isNotEmpty()) {
                                 mergedKeywords.take(2).joinToString(" • ") { it.displayName }
@@ -1075,8 +1105,8 @@ fun HandCardView(
                                     Spacer(modifier = Modifier.weight(1f))
                                 }
                                 if (hasUnitStats) {
-                                    val totalPow = template.basePower + handCard.bonusPower
-                                    val totalHp = template.baseHealth + handCard.bonusHealth
+                                    val totalPow = template.basePower + handCard.bonusPower + lvPowBonus
+                                    val totalHp = template.baseHealth + handCard.bonusHealth + lvHpBonus
                                     Box(
                                         modifier = Modifier
                                             .clip(RoundedCornerShape(GameRadius.badge))
@@ -1156,6 +1186,23 @@ fun HandCardView(
                             .align(Alignment.TopEnd)
                             .padding(GameSpacing.xs)
                     )
+                }
+                if (isLeveledUp) {
+                    Surface(
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(top = 3.dp, end = if (isFleeting) cardWidth * 0.20f else 3.dp)
+                            .zIndex(5f),
+                        shape = RoundedCornerShape(GameRadius.badge),
+                        color = Color(0xEE0E1A2E),
+                        border = BorderStroke(1.dp, AccentIce)
+                    ) {
+                        Text(
+                            text = "Lv2",
+                            style = statNumericStyle((tinyStatSize.value * 0.78f).coerceAtLeast(8f).sp, AccentIce),
+                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
+                        )
+                    }
                 }
             }
         }

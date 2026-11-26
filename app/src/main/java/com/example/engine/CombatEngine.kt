@@ -873,7 +873,7 @@ object CombatEngine {
                 playerBoard = s.playerBoard.map { u ->
                     if (u.template.id == "card_eggnivia" && !u.isSilenced) {
                         val diedLvl = u.diedAtLevel ?: 2
-                        val leveled = diedLvl >= 2
+                        val leveled = diedLvl >= 2 || s.leveledUpPlayerChampionIds.contains("card_anivia")
                         val newPow = if (leveled) aniviaTmpl.basePower + aniviaTmpl.levelUpPowerBonus else aniviaTmpl.basePower
                         val newHp = if (leveled) aniviaTmpl.baseHealth + aniviaTmpl.levelUpHealthBonus else aniviaTmpl.baseHealth
                         u.copy(
@@ -1650,6 +1650,15 @@ object CombatEngine {
         power = summonMod.power
         health = summonMod.health
         keywords = summonMod.keywords
+        val isMatchLeveledChamp = tmpl.isChampion && s.leveledUpPlayerChampionIds.contains(tmpl.id)
+        if (isMatchLeveledChamp) {
+            power += tmpl.levelUpPowerBonus
+            health += tmpl.levelUpHealthBonus
+            when (tmpl.id) {
+                "card_tryndamere" -> keywords = keywords + setOf(Keyword.OVERWHELM, Keyword.TOUGH, Keyword.FEARSOME)
+                "card_nasus" -> keywords = keywords + Keyword.SPELLSHIELD
+            }
+        }
         val grandPlazaBonusPow = summonMod.grandPlazaBonusPow
         val grandPlazaBonusHp = summonMod.grandPlazaBonusHp
         val grandPlazaAddedKws = summonMod.grandPlazaAddedKeywords
@@ -1668,6 +1677,8 @@ object CombatEngine {
             hasBarrier = keywords.contains(Keyword.BARRIER),
             hasSpellShield = keywords.contains(Keyword.SPELLSHIELD),
             hasDeathless = keywords.contains(Keyword.DEATHLESS),
+            isLeveledUp = isMatchLeveledChamp,
+            levelProgress = if (isMatchLeveledChamp && tmpl.id == "card_viego") 20 else 0,
             attachedItems = card.attachedItems,
             countdownRemaining = tmpl.countdownRounds,
             hasEnlightenedBonusApplied = false,
@@ -3621,6 +3632,7 @@ object CombatEngine {
     ): CombatState {
         val board = if (isPlayerKiller) state.playerBoard else state.enemyBoard
         var fioraKillsReached = 0
+        var fioraJustLeveled = false
         var fioraInstantWin = false
         val updated = board.map { u ->
             if (u.instanceId != killerId || u.isSilenced) {
@@ -3641,12 +3653,8 @@ object CombatEngine {
                     nextUnit = nextUnit.copy(killCount = nextKills)
                     logs.add("Fiora hạ gục kẻ địch ($nextKills/4)!")
                     if (!nextUnit.isLeveledUp && nextKills >= 2) {
-                        nextUnit = nextUnit.copy(
-                            isLeveledUp = true,
-                            power = nextUnit.power + nextUnit.template.levelUpPowerBonus,
-                            health = nextUnit.health + nextUnit.template.levelUpHealthBonus,
-                            maxHealth = nextUnit.maxHealth + nextUnit.template.levelUpHealthBonus
-                        )
+                        fioraJustLeveled = true
+                        nextUnit = upgradeChampionUnitToLv2(nextUnit)
                         logs.add("★ Fiora ĐÃ THĂNG CẤP! (+${nextUnit.template.levelUpPowerBonus}|+${nextUnit.template.levelUpHealthBonus})")
                     }
                     if (nextKills >= 4) {
@@ -3657,7 +3665,13 @@ object CombatEngine {
             }
         }
         var s = if (isPlayerKiller) state.copy(playerBoard = updated) else state.copy(enemyBoard = updated)
-        val killer = updated.find { it.instanceId == killerId }
+        if (fioraJustLeveled) {
+            s = registerLeveledUpChampionsAndSyncBoard(s, listOf("card_fiora"), isPlayer = isPlayerKiller)
+            if (isPlayerKiller) {
+                s = applyPlayerLevelUpRelicsAndPowers(s, listOf("card_fiora"), logs)
+            }
+        }
+        val killer = (if (isPlayerKiller) s.playerBoard else s.enemyBoard).find { it.instanceId == killerId }
         if (killer != null && !killer.isSilenced && killer.template.id == "card_camavoran_dragon") {
             s = if (isPlayerKiller) {
                 dealDamageToEnemyNexus(s, 1, logs)
@@ -3870,36 +3884,10 @@ object CombatEngine {
 
         // Tryndamere Lv1: Xuống <= 0 HP -> Lập tức lên Lv2 (9|9, Áp Đảo, Kiên Cường, Đáng Sợ) thay vì hy sinh!
         if (!isEnemy && target.template.id == "card_tryndamere" && !target.isLeveledUp && !target.isSilenced) {
-            val extraPow = maxOf(0, target.power - target.template.basePower)
-            val extraHp = maxOf(0, target.maxHealth - target.template.baseHealth)
-            val leveledTrynd = target.copy(
-                power = 9 + extraPow,
-                health = 9 + extraHp,
-                maxHealth = 9 + extraHp,
-                keywords = (target.keywords - Keyword.EPHEMERAL) + setOf(
-                    Keyword.OVERWHELM,
-                    Keyword.TOUGH,
-                    Keyword.FEARSOME
-                ),
-                isLeveledUp = true,
-                isFrostbitten = false,
-                frostbiteReduction = null,
-                hasBarrier = false
-            )
+            val leveledTrynd = upgradeChampionUnitToLv2(target)
             s = s.copy(playerBoard = s.playerBoard.map { if (it.instanceId == unitId) leveledTrynd else it })
-            if (s.equippedRelics.any { it.levelUpRally }) {
-                s = grantPlayerAttackToken(s, logs, "Thăng Cấp Tập Hợp")
-            }
-            if (s.equippedRelics.any { it.id == "R0031" }) {
-                s.enemyBoard.toList().forEach { e -> s = stunEnemyUnit(s, e.instanceId, logs) }
-            }
-            if (s.equippedRelics.any { it.id == "R0113" }) {
-                s = s.copy(playerSpellMana = 3)
-            }
-            if (s.equippedRelics.any { it.id == "R0105" }) {
-                s = s.copy(playerMana = minOf(s.playerMaxMana, s.playerMana + 3))
-            }
-            s = PowerResolver.onChampionLevelUp(s, logs)
+            s = registerLeveledUpChampionsAndSyncBoard(s, listOf("card_tryndamere"), isPlayer = true)
+            s = applyPlayerLevelUpRelicsAndPowers(s, listOf("card_tryndamere"), logs)
             logs.add("★ Tryndamere xuống 0 Máu — Lập tức Thăng Cấp (${leveledTrynd.power}|${leveledTrynd.health}: Áp Đảo, Kiên Cường, Đáng Sợ)!")
             s = syncChampionSpellsInHand(s)
             return cleanCombatUnitReferences(s, unitId)
@@ -3952,6 +3940,13 @@ object CombatEngine {
             currentBoardAfterRelease.add(insertIdx, revived)
             s = if (isEnemy) s.copy(enemyBoard = currentBoardAfterRelease) else s.copy(playerBoard = currentBoardAfterRelease)
             logs.add("${target.template.name} hồi sinh nhờ Bất Tử (1 Máu, Choáng)!")
+            s = recordUnitDeathSideEffects(
+                state = s,
+                deadUnit = target,
+                isEnemy = isEnemy,
+                logs = logs,
+                excludedViegoIds = setOf(target.instanceId, revived.instanceId)
+            )
             return cleanCombatUnitReferences(s, unitId)
         }
 
@@ -4544,6 +4539,14 @@ object CombatEngine {
             }
         }
 
+        val isMatchLeveledChamp = chosen.isChampion && s.leveledUpEnemyChampionIds.contains(chosen.id)
+        if (isMatchLeveledChamp) {
+            when (chosen.id) {
+                "card_tryndamere" -> extraKw.addAll(listOf(Keyword.OVERWHELM, Keyword.TOUGH, Keyword.FEARSOME))
+                "card_nasus" -> extraKw.add(Keyword.SPELLSHIELD)
+            }
+        }
+
         var finalPow = chosen.basePower + bonusPow
         var finalHp = chosen.baseHealth + bonusHp
         if (isDeadlyActive && chosen.type != CardType.LANDMARK) {
@@ -4552,7 +4555,12 @@ object CombatEngine {
             finalPow += deadlyPow
             finalHp += deadlyHp
         }
+        if (isMatchLeveledChamp) {
+            finalPow += chosen.levelUpPowerBonus
+            finalHp += chosen.levelUpHealthBonus
+        }
 
+        val combinedKeywords = chosen.keywords + extraKw
         val enemyUnit = UnitOnBoard(
             instanceId = "eu_${nextId()}",
             template = chosen,
@@ -4560,11 +4568,13 @@ object CombatEngine {
             power = finalPow,
             health = finalHp,
             maxHealth = finalHp,
-            keywords = chosen.keywords + extraKw,
+            keywords = combinedKeywords,
             impactStacks = chosen.impactStacks + (if (extraKw.contains(Keyword.IMPACT)) 1 else 0),
-            hasBarrier = chosen.keywords.contains(Keyword.BARRIER),
-            hasSpellShield = chosen.keywords.contains(Keyword.SPELLSHIELD),
-            hasDeathless = chosen.keywords.contains(Keyword.DEATHLESS)
+            hasBarrier = combinedKeywords.contains(Keyword.BARRIER),
+            hasSpellShield = combinedKeywords.contains(Keyword.SPELLSHIELD),
+            hasDeathless = combinedKeywords.contains(Keyword.DEATHLESS),
+            isLeveledUp = isMatchLeveledChamp,
+            levelProgress = if (isMatchLeveledChamp && chosen.id == "card_viego") 20 else 0
         )
         logs.add("Địch triệu hồi ${chosen.name} (${enemyUnit.power}|${enemyUnit.health}).")
         s = s.copy(
@@ -4687,7 +4697,8 @@ object CombatEngine {
         state: CombatState,
         deadUnit: UnitOnBoard,
         isEnemy: Boolean,
-        logs: MutableList<String>
+        logs: MutableList<String>,
+        excludedViegoIds: Set<String> = emptySet()
     ): CombatState {
         var s = state
         s = if (isEnemy) {
@@ -4721,21 +4732,22 @@ object CombatEngine {
         // Viego theo dõi đồng minh hy sinh (20+ Sức Mạnh -> Thăng Cấp Lv2; lần đầu mỗi vòng triệu hồi Màn Sương Xâm Chiếm)
         val deadPower = maxOf(0, deadUnit.effectivePower)
         if (isEnemy) {
-            val hasActiveViego = s.enemyBoard.any { it.template.id == "card_viego" && !it.isSilenced && it.instanceId != deadUnit.instanceId }
+            val hasActiveViego = s.enemyBoard.any {
+                it.template.id == "card_viego" &&
+                    !it.isSilenced &&
+                    it.instanceId != deadUnit.instanceId &&
+                    it.instanceId !in excludedViegoIds
+            }
             if (hasActiveViego) {
                 val shouldSummonMist = !s.enemyOtherAllyDiedForViegoThisRound && s.enemyBoard.size < 6
+                var enemyViegoJustLeveled = false
                 val updatedEnemy = s.enemyBoard.map { u ->
-                    if (u.template.id == "card_viego" && !u.isSilenced) {
+                    if (u.template.id == "card_viego" && !u.isSilenced && u.instanceId !in excludedViegoIds) {
                         val nextProg = u.levelProgress + deadPower
                         if (!u.isLeveledUp && nextProg >= 20) {
+                            enemyViegoJustLeveled = true
                             logs.add("★ Viego ĐÃ THĂNG CẤP Lv2! (+${u.template.levelUpPowerBonus}|+${u.template.levelUpHealthBonus})")
-                            u.copy(
-                                levelProgress = nextProg,
-                                isLeveledUp = true,
-                                power = u.power + u.template.levelUpPowerBonus,
-                                health = u.health + u.template.levelUpHealthBonus,
-                                maxHealth = u.maxHealth + u.template.levelUpHealthBonus
-                            )
+                            upgradeChampionUnitToLv2(u).copy(levelProgress = nextProg)
                         } else {
                             u.copy(levelProgress = nextProg)
                         }
@@ -4745,26 +4757,30 @@ object CombatEngine {
                     enemyBoard = updatedEnemy,
                     enemyOtherAllyDiedForViegoThisRound = s.enemyOtherAllyDiedForViegoThisRound || shouldSummonMist
                 )
+                if (enemyViegoJustLeveled) {
+                    s = registerLeveledUpChampionsAndSyncBoard(s, listOf("card_viego"), isPlayer = false)
+                }
                 if (shouldSummonMist) {
                     s = summonEnemyUnitFromPool(s, CardCatalog.getCard("card_encroaching_mist"), spendMana = 0, logs = logs)
                 }
             }
         } else {
-            val hasActiveViego = s.playerBoard.any { it.template.id == "card_viego" && !it.isSilenced && it.instanceId != deadUnit.instanceId }
+            val hasActiveViego = s.playerBoard.any {
+                it.template.id == "card_viego" &&
+                    !it.isSilenced &&
+                    it.instanceId != deadUnit.instanceId &&
+                    it.instanceId !in excludedViegoIds
+            }
             if (hasActiveViego) {
                 val shouldSummonMist = !s.playerOtherAllyDiedForViegoThisRound && s.playerBoard.size < 6
+                var playerViegoJustLeveled = false
                 val updatedPlayer = s.playerBoard.map { u ->
-                    if (u.template.id == "card_viego" && !u.isSilenced) {
+                    if (u.template.id == "card_viego" && !u.isSilenced && u.instanceId !in excludedViegoIds) {
                         val nextProg = u.levelProgress + deadPower
                         if (!u.isLeveledUp && nextProg >= 20) {
+                            playerViegoJustLeveled = true
                             logs.add("★ Viego của bạn ĐÃ THĂNG CẤP Lv2! (+${u.template.levelUpPowerBonus}|+${u.template.levelUpHealthBonus})")
-                            u.copy(
-                                levelProgress = nextProg,
-                                isLeveledUp = true,
-                                power = u.power + u.template.levelUpPowerBonus,
-                                health = u.health + u.template.levelUpHealthBonus,
-                                maxHealth = u.maxHealth + u.template.levelUpHealthBonus
-                            )
+                            upgradeChampionUnitToLv2(u).copy(levelProgress = nextProg)
                         } else {
                             u.copy(levelProgress = nextProg)
                         }
@@ -4774,6 +4790,10 @@ object CombatEngine {
                     playerBoard = updatedPlayer,
                     playerOtherAllyDiedForViegoThisRound = s.playerOtherAllyDiedForViegoThisRound || shouldSummonMist
                 )
+                if (playerViegoJustLeveled) {
+                    s = registerLeveledUpChampionsAndSyncBoard(s, listOf("card_viego"), isPlayer = true)
+                    s = applyPlayerLevelUpRelicsAndPowers(s, listOf("card_viego"), logs)
+                }
                 if (shouldSummonMist) {
                     s = summonPlayerUnit(s, createHandInstance(CardCatalog.getCard("card_encroaching_mist")), logs).first
                 }
@@ -4899,7 +4919,6 @@ object CombatEngine {
 
         // P0093: Không Thể Ngừng Lại - Các buff chỉ số & từ khóa "trong vòng này" của đồng minh (trừ Lá Chắn) tồn tại vĩnh viễn
         val keepPlayerRoundBuffs = PowerResolver.shouldKeepRoundBuffs(s)
-        val expiredPlayerTempIds = mutableListOf<String>()
         val cleanPlayerBoard = s.playerBoard.map { u ->
             val healedHp = if (u.keywords.contains(Keyword.REGENERATION)) u.maxHealth else u.health
             val supPow = if (keepPlayerRoundBuffs) 0 else (s.roundSupportPowerBuffs[u.instanceId] ?: 0) + (s.roundTempPowerBuffs[u.instanceId] ?: 0)
@@ -4911,15 +4930,7 @@ object CombatEngine {
                 roundKwsForUnit
             }
             val newMaxHp = maxOf(1, u.maxHealth - supHp)
-            val rawHp = healedHp - supHp
-            if (u.template.type != CardType.LANDMARK && supHp > 0 && rawHp <= 0) {
-                expiredPlayerTempIds += u.instanceId
-            }
-            val newHp = if (u.template.type != CardType.LANDMARK && supHp > 0) {
-                minOf(newMaxHp, maxOf(0, rawHp))
-            } else {
-                minOf(newMaxHp, maxOf(1, rawHp))
-            }
+            val newHp = minOf(newMaxHp, maxOf(1, healedHp))
             u.copy(
                 power = maxOf(0, u.power - supPow),
                 health = newHp,
@@ -4932,6 +4943,7 @@ object CombatEngine {
                 keywords = (u.keywords - Keyword.STUN) - supKws
             )
         }
+        val isEnemyShowdown = canonicalEnemyPowerKey(s.encounterNode.enemyPowerTitle) == "FIORA_SHOWDOWN"
         val expiredEnemyTempIds = mutableListOf<String>()
         val cleanEnemyBoard = s.enemyBoard.map { u ->
             val healedHp = if (u.keywords.contains(Keyword.REGENERATION)) u.maxHealth else u.health
@@ -4939,14 +4951,14 @@ object CombatEngine {
             val supHp = (s.roundSupportHealthBuffs[u.instanceId] ?: 0) + (s.roundTempHealthBuffs[u.instanceId] ?: 0)
             val supKws = (s.roundSupportKeywords[u.instanceId] ?: emptySet()) + (s.roundTempKeywords[u.instanceId] ?: emptySet())
             val newMaxHp = maxOf(1, u.maxHealth - supHp)
-            val rawHp = healedHp - supHp
-            if (u.template.type != CardType.LANDMARK && supHp > 0 && rawHp <= 0) {
-                expiredEnemyTempIds += u.instanceId
-            }
-            val newHp = if (u.template.type != CardType.LANDMARK && supHp > 0) {
+            val newHp = if (isEnemyShowdown && u.template.type != CardType.LANDMARK && supHp > 0) {
+                val rawHp = healedHp - supHp
+                if (rawHp <= 0) {
+                    expiredEnemyTempIds += u.instanceId
+                }
                 minOf(newMaxHp, maxOf(0, rawHp))
             } else {
-                minOf(newMaxHp, maxOf(1, rawHp))
+                minOf(newMaxHp, maxOf(1, healedHp))
             }
             u.copy(
                 power = maxOf(0, u.power - supPow),
@@ -4961,9 +4973,6 @@ object CombatEngine {
             )
         }
         s = s.copy(playerBoard = cleanPlayerBoard, enemyBoard = cleanEnemyBoard)
-        expiredPlayerTempIds.forEach { id ->
-            s = removeUnit(s, id, isEnemy = false, logs = logs)
-        }
         expiredEnemyTempIds.forEach { id ->
             s = removeUnit(s, id, isEnemy = true, logs = logs)
         }
@@ -5065,70 +5074,90 @@ object CombatEngine {
         return s
     }
 
-    internal fun checkChampionLevelUps(
-        state: CombatState,
-        logs: MutableList<String>,
-        isRoundStart: Boolean = false
-    ): CombatState {
-        var s = state
-        var rallyTriggered = false
-        var stunAllTriggered = false
-        var refillSpellManaTriggered = false
-        var refillManaBonus = 0
-        val newlyLeveledIds = mutableListOf<String>()
-        val updatedBoard = s.playerBoard.map { u ->
-            if (u.template.isChampion && !u.isLeveledUp && !u.isSilenced) {
-                val shouldLevel = when (u.template.id) {
-                    "card_jinx" -> s.playerHand.isEmpty() || s.playerSpellsPlayedThisRound >= 2
-                    "card_lux" -> s.playerSpellsManaSpent >= 6
-                    "card_yasuo" -> s.enemiesStunnedCount >= 3 || s.round >= 3
-                    "card_ashe" -> s.enemiesFrostbittenCount >= 3 || s.round >= 3
-                    "card_garen" -> u.levelProgress >= 2
-                    "card_anivia" -> isRoundStart && s.isEnlightened
-                    "card_tryndamere" -> false
-                    "card_renekton" -> u.levelProgress >= 2
-                    "card_azir" -> s.round >= 4
-                    "card_nasus" -> s.playerSlainCount >= 10
-                    "card_galio" -> s.playerBoard.filter { it.template.type != CardType.LANDMARK }.sumOf { it.health } >= 25
-                    else -> s.round >= 3
-                }
-                if (shouldLevel) {
-                    logs.add("★ ${u.template.name} ĐÃ THĂNG CẤP! (+${u.template.levelUpPowerBonus}|+${u.template.levelUpHealthBonus})")
-                    newlyLeveledIds.add(u.template.id)
-                    if (s.equippedRelics.any { it.levelUpRally }) rallyTriggered = true
-                    if (s.equippedRelics.any { it.id == "R0031" }) stunAllTriggered = true
-                    if (s.equippedRelics.any { it.id == "R0113" }) refillSpellManaTriggered = true
-                    if (s.equippedRelics.any { it.id == "R0105" }) refillManaBonus += 3
-                    val extraKws = if (u.template.id == "card_nasus") setOf(Keyword.SPELLSHIELD) else emptySet()
-                    u.copy(
-                        isLeveledUp = true,
-                        power = u.power + u.template.levelUpPowerBonus,
-                        health = u.health + u.template.levelUpHealthBonus,
-                        maxHealth = u.maxHealth + u.template.levelUpHealthBonus,
-                        keywords = u.keywords + extraKws,
-                        hasSpellShield = u.hasSpellShield || extraKws.contains(Keyword.SPELLSHIELD)
-                    )
-                } else u
-            } else u
+    private fun upgradeChampionUnitToLv2(unit: UnitOnBoard): UnitOnBoard {
+        if (!unit.template.isChampion || unit.isLeveledUp || unit.isSilenced) return unit
+        return if (unit.template.id == "card_tryndamere") {
+            val extraPow = maxOf(0, unit.power - unit.template.basePower)
+            val extraHp = maxOf(0, unit.maxHealth - unit.template.baseHealth)
+            unit.copy(
+                isLeveledUp = true,
+                power = 9 + extraPow,
+                health = 9 + extraHp,
+                maxHealth = 9 + extraHp,
+                keywords = (unit.keywords - Keyword.EPHEMERAL) + setOf(
+                    Keyword.OVERWHELM,
+                    Keyword.TOUGH,
+                    Keyword.FEARSOME
+                ),
+                isFrostbitten = false,
+                frostbiteReduction = null,
+                hasBarrier = false
+            )
+        } else {
+            val extraKws = if (unit.template.id == "card_nasus") setOf(Keyword.SPELLSHIELD) else emptySet()
+            unit.copy(
+                isLeveledUp = true,
+                power = unit.power + unit.template.levelUpPowerBonus,
+                health = unit.health + unit.template.levelUpHealthBonus,
+                maxHealth = unit.maxHealth + unit.template.levelUpHealthBonus,
+                keywords = unit.keywords + extraKws,
+                hasSpellShield = unit.hasSpellShield || extraKws.contains(Keyword.SPELLSHIELD)
+            )
         }
-        s = s.copy(playerBoard = updatedBoard)
-        if (rallyTriggered) {
+    }
+
+    private fun registerLeveledUpChampionsAndSyncBoard(
+        state: CombatState,
+        championIds: Collection<String>,
+        isPlayer: Boolean
+    ): CombatState {
+        if (championIds.isEmpty()) return state
+        val idSet = championIds.toSet()
+        return if (isPlayer) {
+            state.copy(
+                leveledUpPlayerChampionIds = state.leveledUpPlayerChampionIds + idSet,
+                playerBoard = state.playerBoard.map { u ->
+                    if (u.template.isChampion && u.template.id in idSet && !u.isLeveledUp && !u.isSilenced) {
+                        upgradeChampionUnitToLv2(u)
+                    } else u
+                }
+            )
+        } else {
+            state.copy(
+                leveledUpEnemyChampionIds = state.leveledUpEnemyChampionIds + idSet,
+                enemyBoard = state.enemyBoard.map { u ->
+                    if (u.template.isChampion && u.template.id in idSet && !u.isLeveledUp && !u.isSilenced) {
+                        upgradeChampionUnitToLv2(u)
+                    } else u
+                }
+            )
+        }
+    }
+
+    private fun applyPlayerLevelUpRelicsAndPowers(
+        state: CombatState,
+        leveledIds: Collection<String>,
+        logs: MutableList<String>
+    ): CombatState {
+        if (leveledIds.isEmpty()) return state
+        var s = state
+        if (s.equippedRelics.any { it.levelUpRally }) {
             s = grantPlayerAttackToken(s, logs, "Crownguard Inheritance")
             logs.add("Crownguard Inheritance kích hoạt Tập Hợp!")
         }
-        if (stunAllTriggered) {
+        if (s.equippedRelics.any { it.id == "R0031" }) {
             s.enemyBoard.toList().forEach { e ->
                 s = stunEnemyUnit(s, e.instanceId, logs)
             }
             logs.add("Tempest Blade làm Choáng toàn bộ kẻ địch!")
         }
-        if (refillSpellManaTriggered) {
+        if (s.equippedRelics.any { it.id == "R0113" }) {
             s = s.copy(playerSpellMana = 3)
         }
-        if (refillManaBonus > 0) {
-            s = s.copy(playerMana = minOf(s.playerMaxMana, s.playerMana + refillManaBonus))
+        if (s.equippedRelics.any { it.id == "R0105" }) {
+            s = s.copy(playerMana = minOf(s.playerMaxMana, s.playerMana + 3))
         }
-        if (newlyLeveledIds.isNotEmpty() && s.equippedRelics.any { it.id == "R0130" } && s.playerBoard.size < 6) {
+        if (s.equippedRelics.any { it.id == "R0130" } && s.playerBoard.size < 6) {
             val summonId = when {
                 s.playerBoard.none { it.template.id == "card_lux" } -> "card_lux"
                 s.playerBoard.none { it.template.id == "card_garen" } -> "card_garen"
@@ -5139,12 +5168,8 @@ object CombatEngine {
                 logs.add("Protectors of Demacia triệu hồi ${CardCatalog.getCard(summonId).name}!")
             }
         }
-        // P0671: Những Người Bảo Hộ Demacia - Khi Thăng Cấp 1 Tướng, triệu hồi Lux -> Garen -> Galio
-        if (newlyLeveledIds.isNotEmpty()) {
-            s = PowerResolver.onChampionLevelUp(s, logs)
-        }
-        // Đĩa Mặt Trời Chôn Vùi: Khi Tướng Shurima Thăng Cấp, đẩy nhanh 10 vòng
-        val hasShurimaLevelUp = newlyLeveledIds.any { CardCatalog.getCard(it).region == Region.SHURIMA }
+        s = PowerResolver.onChampionLevelUp(s, logs)
+        val hasShurimaLevelUp = leveledIds.any { CardCatalog.getCard(it).region == Region.SHURIMA }
         if (hasShurimaLevelUp) {
             val sunDiscs = s.playerBoard.filter { it.template.id == "card_buried_sun_disc" && it.countdownRemaining > 0 }
             sunDiscs.forEach { disc ->
@@ -5158,6 +5183,46 @@ object CombatEngine {
                     })
                 }
             }
+        }
+        return s
+    }
+
+    internal fun checkChampionLevelUps(
+        state: CombatState,
+        logs: MutableList<String>,
+        isRoundStart: Boolean = false
+    ): CombatState {
+        var s = state
+        val newlyLeveledIds = mutableListOf<String>()
+        val updatedBoard = s.playerBoard.map { u ->
+            if (u.template.isChampion && !u.isLeveledUp && !u.isSilenced) {
+                val shouldLevel = when (u.template.id) {
+                    "card_jinx" -> s.playerHand.isEmpty() || s.playerSpellsPlayedThisRound >= 2
+                    "card_lux" -> s.playerSpellsManaSpent >= 6
+                    "card_yasuo" -> s.enemiesStunnedCount >= 3 || s.round >= 3
+                    "card_ashe" -> s.enemiesFrostbittenCount >= 3 || s.round >= 3
+                    "card_garen" -> u.levelProgress >= 2
+                    "card_anivia" -> isRoundStart && s.isEnlightened
+                    "card_tryndamere" -> false
+                    "card_fiora" -> u.killCount >= 2
+                    "card_viego" -> u.levelProgress >= 20
+                    "card_renekton" -> u.levelProgress >= 2
+                    "card_azir" -> s.round >= 4
+                    "card_nasus" -> s.playerSlainCount >= 10
+                    "card_galio" -> s.playerBoard.filter { it.template.type != CardType.LANDMARK }.sumOf { it.health } >= 25
+                    else -> s.round >= 3
+                }
+                if (shouldLevel) {
+                    logs.add("★ ${u.template.name} ĐÃ THĂNG CẤP! (+${u.template.levelUpPowerBonus}|+${u.template.levelUpHealthBonus})")
+                    newlyLeveledIds.add(u.template.id)
+                    upgradeChampionUnitToLv2(u)
+                } else u
+            } else u
+        }
+        s = s.copy(playerBoard = updatedBoard)
+        if (newlyLeveledIds.isNotEmpty()) {
+            s = registerLeveledUpChampionsAndSyncBoard(s, newlyLeveledIds, isPlayer = true)
+            s = applyPlayerLevelUpRelicsAndPowers(s, newlyLeveledIds, logs)
         }
         for (champId in newlyLeveledIds) {
             when (champId) {
@@ -5718,20 +5783,21 @@ object CombatEngine {
         var s = state
         when (landmark.template.id) {
             "card_buried_sun_disc" -> {
+                val leveledShurimaIds = mutableListOf<String>()
                 s = s.copy(playerBoard = s.playerBoard.map { u ->
                     if (u.template.isChampion && u.template.region == Region.SHURIMA && !u.isSilenced) {
                         if (!u.isLeveledUp) {
-                            u.copy(
-                                isLeveledUp = true,
-                                power = u.power + u.template.levelUpPowerBonus,
-                                health = u.health + u.template.levelUpHealthBonus,
-                                maxHealth = u.maxHealth + u.template.levelUpHealthBonus
-                            )
+                            leveledShurimaIds.add(u.template.id)
+                            upgradeChampionUnitToLv2(u)
                         } else {
                             u.copy(power = u.power + 1, health = u.health + 1, maxHealth = u.maxHealth + 1)
                         }
                     } else u
                 })
+                if (leveledShurimaIds.isNotEmpty()) {
+                    s = registerLeveledUpChampionsAndSyncBoard(s, leveledShurimaIds, isPlayer = true)
+                    s = applyPlayerLevelUpRelicsAndPowers(s, leveledShurimaIds, logs)
+                }
                 logs.add("Đĩa Mặt Trời Chôn Vùi khôi phục! Thăng Cấp các Tướng Shurima!")
             }
             "card_hibernating_rockbear" -> {
@@ -5795,62 +5861,12 @@ object CombatEngine {
         val target = state.playerBoard.find { it.instanceId == unitInstanceId } ?: return state
         if (!target.template.isChampion || target.isLeveledUp || target.isSilenced) return state
         var s = state
-        val extraKws = if (target.template.id == "card_nasus") setOf(Keyword.SPELLSHIELD) else emptySet()
         s = s.copy(playerBoard = s.playerBoard.map { u ->
-            if (u.instanceId == unitInstanceId) {
-                if (u.template.id == "card_tryndamere") {
-                    val extraPow = maxOf(0, u.power - u.template.basePower)
-                    val extraHp = maxOf(0, u.maxHealth - u.template.baseHealth)
-                    u.copy(
-                        isLeveledUp = true,
-                        power = 9 + extraPow,
-                        health = 9 + extraHp,
-                        maxHealth = 9 + extraHp,
-                        keywords = (u.keywords - Keyword.EPHEMERAL) + setOf(
-                            Keyword.OVERWHELM,
-                            Keyword.TOUGH,
-                            Keyword.FEARSOME
-                        )
-                    )
-                } else {
-                    u.copy(
-                        isLeveledUp = true,
-                        power = u.power + u.template.levelUpPowerBonus,
-                        health = u.health + u.template.levelUpHealthBonus,
-                        maxHealth = u.maxHealth + u.template.levelUpHealthBonus,
-                        keywords = u.keywords + extraKws,
-                        hasSpellShield = u.hasSpellShield || extraKws.contains(Keyword.SPELLSHIELD)
-                    )
-                }
-            } else u
+            if (u.instanceId == unitInstanceId) upgradeChampionUnitToLv2(u) else u
         })
+        s = registerLeveledUpChampionsAndSyncBoard(s, listOf(target.template.id), isPlayer = true)
         logs.add("★ Ánh Hào Quang Tinh Tú thăng cấp ${target.template.name}!")
-        if (s.equippedRelics.any { it.levelUpRally }) {
-            s = grantPlayerAttackToken(s, logs, "Crownguard Inheritance")
-        }
-        if (s.equippedRelics.any { it.id == "R0031" }) {
-            s.enemyBoard.toList().forEach { e -> s = stunEnemyUnit(s, e.instanceId, logs) }
-        }
-        if (s.equippedRelics.any { it.id == "R0113" }) {
-            s = s.copy(playerSpellMana = 3)
-        }
-        if (s.equippedRelics.any { it.id == "R0105" }) {
-            s = s.copy(playerMana = minOf(s.playerMaxMana, s.playerMana + 3))
-        }
-        s = PowerResolver.onChampionLevelUp(s, logs)
-        if (target.template.region == Region.SHURIMA) {
-            s.playerBoard.filter { it.template.id == "card_buried_sun_disc" && it.countdownRemaining > 0 }.forEach { disc ->
-                val rem = disc.countdownRemaining - 10
-                if (rem <= 0) {
-                    s = s.copy(playerBoard = s.playerBoard.filterNot { it.instanceId == disc.instanceId })
-                    s = completeCountdownLandmark(s, disc, logs)
-                } else {
-                    s = s.copy(playerBoard = s.playerBoard.map {
-                        if (it.instanceId == disc.instanceId) it.copy(countdownRemaining = rem) else it
-                    })
-                }
-            }
-        }
+        s = applyPlayerLevelUpRelicsAndPowers(s, listOf(target.template.id), logs)
         s = syncChampionSpellsInHand(s)
         return s
     }
@@ -5904,7 +5920,7 @@ object CombatEngine {
         s = s.copy(
             playerBoard = s.playerBoard.map { u ->
                 if (u.instanceId == unitInstanceId) {
-                    val preAura = u.copy(
+                    val basePreAura = u.copy(
                         template = newTemplate,
                         power = basePow,
                         health = baseHp,
@@ -5915,6 +5931,11 @@ object CombatEngine {
                         hasDeathless = u.hasDeathless || newTemplate.keywords.contains(Keyword.DEATHLESS),
                         isLeveledUp = false
                     )
+                    val preAura = if (newTemplate.isChampion && s.leveledUpPlayerChampionIds.contains(newTemplate.id)) {
+                        upgradeChampionUnitToLv2(basePreAura)
+                    } else {
+                        basePreAura
+                    }
                     val withAuras = PowerResolver.applyPlayerBoardAuras(preAura, s)
                     val clampedMaxHp = maxOf(1, withAuras.maxHealth)
                     val clampedHp = maxOf(1, minOf(clampedMaxHp, withAuras.health))

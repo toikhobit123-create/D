@@ -6381,5 +6381,446 @@ class ExampleUnitTest {
         assertEquals(2, afterUnwrapCta.playerBoard.count { it.template.id == "card_tryndamere" })
     }
 
+    @Test
+    fun `dual attack token priority, independent consumption, second attack, and AI open attack sync`() {
+        val adv = AdventureCatalog.getAdventure("adv_demacia_outskirts")
+        val node = adv.mapNodes.first { it.id == "d_fight_1a" }
+        val playerUnit = UnitOnBoard(
+            instanceId = "u_p_1",
+            template = CardCatalog.getCard("card_mighty_poro"),
+            ownerIsPlayer = true,
+            power = 3,
+            health = 3,
+            maxHealth = 3,
+            keywords = emptySet()
+        )
+        val enemyUnit = UnitOnBoard(
+            instanceId = "u_e_1",
+            template = CardCatalog.getCard("card_mighty_poro"),
+            ownerIsPlayer = false,
+            power = 4,
+            health = 4,
+            maxHealth = 4,
+            keywords = emptySet()
+        )
+        val playerFollowerInHand = HandCardInstance("hc_p_unit", CardCatalog.getCard("card_plucky_poro"), effectiveCost = 1)
+        val enemyFollowerInHand = CardCatalog.getCard("card_plucky_poro")
+
+        // 1. Both have attack tokens; Player has priority in enemy's even round (round 2) and open-attacks first
+        val bothPlayerPriority = CombatState(
+            encounterNode = node,
+            adventure = adv,
+            championId = "champ_garen",
+            starLevel = 1,
+            equippedRelics = emptyList(),
+            activePowers = emptyList(),
+            mutators = emptyList(),
+            round = 2,
+            playerNexusHp = 30,
+            playerMaxHp = 30,
+            enemyNexusHp = 30,
+            enemyMaxHp = 30,
+            playerMana = 4,
+            playerMaxMana = 4,
+            enemyMana = 4,
+            enemyMaxMana = 4,
+            playerHasAttackToken = true,
+            enemyHasAttackToken = true,
+            playerBoard = listOf(playerUnit),
+            enemyBoard = listOf(enemyUnit),
+            playerHand = listOf(playerFollowerInHand),
+            enemyHand = listOf(enemyFollowerInHand),
+            phase = CombatPhase.MAIN_ACTION_PHASE,
+            priorityHolder = PriorityHolder.PLAYER
+        )
+
+        val playerOpenDecl = CombatEngine.enterAttackDeclaration(bothPlayerPriority)
+        assertEquals(CombatPhase.COMBAT_DECLARE_ATTACK_PHASE, playerOpenDecl.phase)
+        val withAttacker = CombatEngine.toggleUnitAttack(playerOpenDecl, "u_p_1")
+        val afterPlayerCommit = CombatEngine.commitPlayerAttack(withAttacker)
+        // Only player token is consumed; enemy token stays intact
+        assertFalse(afterPlayerCommit.playerHasAttackToken)
+        assertTrue(afterPlayerCommit.enemyHasAttackToken)
+        // Enemy chooses not to block / resolves combat -> enemy gets priority with its intact attack token
+        val afterFirstCombat = CombatEngine.finishPlayerAttackCombat(
+            afterPlayerCommit.copy(priorityHolder = PriorityHolder.PLAYER, blockCommitted = true)
+        )
+        assertEquals(CombatPhase.MAIN_ACTION_PHASE, afterFirstCombat.phase)
+        assertEquals(PriorityHolder.ENEMY, afterFirstCombat.priorityHolder)
+        assertFalse(afterFirstCombat.playerHasAttackToken)
+        assertTrue(afterFirstCombat.enemyHasAttackToken)
+
+        // 2. If Player develops a unit instead of open-attacking while both hold tokens, priority passes to AI,
+        // and AI re-evaluates board & immediately open-attacks instead of summoning enemyFollowerInHand!
+        val afterPlayerDevelops = CombatEngine.playCardFromHand(bothPlayerPriority, "hc_p_unit")
+        assertEquals(PriorityHolder.ENEMY, afterPlayerDevelops.priorityHolder)
+        assertTrue(afterPlayerDevelops.playerHasAttackToken)
+        assertTrue(afterPlayerDevelops.enemyHasAttackToken)
+
+        val aiFirstStrike = EnemyAIController.executeTurn(afterPlayerDevelops)
+        // AI chose to open-attack immediately instead of summoning enemyFollowerInHand
+        assertEquals(CombatPhase.COMBAT_DECLARE_BLOCK_PHASE, aiFirstStrike.phase)
+        assertFalse(aiFirstStrike.playerInitiatedCombat)
+        assertEquals(1, aiFirstStrike.enemyBoard.size)
+        assertEquals(1, aiFirstStrike.enemyHand.size)
+        // Only enemy token was consumed; player token remains intact for the second attack in the same round!
+        assertFalse(aiFirstStrike.enemyHasAttackToken)
+        assertTrue(aiFirstStrike.playerHasAttackToken)
+
+        // Resolve enemy's attack -> priority returns to Player with Player's intact token for second attack in Round 2
+        val afterSecondCombat = CombatEngine.finishEnemyAttackCombat(aiFirstStrike)
+        assertEquals(CombatPhase.MAIN_ACTION_PHASE, afterSecondCombat.phase)
+        assertEquals(PriorityHolder.PLAYER, afterSecondCombat.priorityHolder)
+        assertFalse(afterSecondCombat.enemyHasAttackToken)
+        assertTrue(afterSecondCombat.playerHasAttackToken)
+        assertEquals(2, afterSecondCombat.round)
+
+        val playerSecondAttack = CombatEngine.enterAttackDeclaration(afterSecondCombat)
+        assertEquals(CombatPhase.COMBAT_DECLARE_ATTACK_PHASE, playerSecondAttack.phase)
+    }
+
+    @Test
+    fun `leveled up champions persist at Lv2 everywhere when summoned later in the match`() {
+        val adv = AdventureCatalog.getAdventure("adv_demacia_outskirts")
+        val node = adv.mapNodes.first { it.id == "d_fight_1a" }
+
+        // 1. Garen levels up -> recalled / second copy played from hand & Call to Arms enter at Lv2 (6|6)
+        val garenOnBoard = UnitOnBoard(
+            instanceId = "u_garen_1",
+            template = CardCatalog.getCard("card_garen"), // 5|5, +1|+1 on level up
+            ownerIsPlayer = true,
+            power = 5,
+            health = 5,
+            maxHealth = 5,
+            keywords = setOf(Keyword.REGENERATION),
+            levelProgress = 2
+        )
+        val garenInHand = HandCardInstance(
+            instanceId = "hc_garen_2",
+            template = CardCatalog.getCard("card_garen"),
+            effectiveCost = 5,
+            keepAsUnitInHand = true
+        )
+        val leveledGarenState = CombatEngine.checkChampionLevelUps(
+            CombatState(
+                encounterNode = node,
+                adventure = adv,
+                championId = "champ_garen",
+                starLevel = 1,
+                equippedRelics = emptyList(),
+                activePowers = emptyList(),
+                mutators = emptyList(),
+                playerNexusHp = 30,
+                playerMaxHp = 30,
+                enemyNexusHp = 30,
+                enemyMaxHp = 30,
+                playerMana = 10,
+                playerMaxMana = 10,
+                playerBoard = listOf(garenOnBoard),
+                playerHand = listOf(garenInHand),
+                phase = CombatPhase.MAIN_ACTION_PHASE,
+                priorityHolder = PriorityHolder.PLAYER
+            ),
+            mutableListOf()
+        )
+        assertTrue(leveledGarenState.playerBoard.single().isLeveledUp)
+        assertTrue(leveledGarenState.leveledUpPlayerChampionIds.contains("card_garen"))
+
+        // Recall Garen to hand and play a second Garen -> must summon ALREADY at Lv2 (6|6)
+        val afterRecall = CombatEngine.recallUnit(leveledGarenState, "u_garen_1", isEnemy = false)
+        assertEquals(0, afterRecall.playerBoard.size)
+        val afterReplay = CombatEngine.playCardFromHand(
+            afterRecall.copy(priorityHolder = PriorityHolder.PLAYER),
+            "hc_garen_2"
+        )
+        val replayedGaren = afterReplay.playerBoard.single()
+        assertEquals("card_garen", replayedGaren.template.id)
+        assertTrue(replayedGaren.isLeveledUp)
+        assertEquals(6, replayedGaren.power)
+        assertEquals(6, replayedGaren.health)
+
+        // 2. Tryndamere levels up via lethal (9|9 + Overwhelm, Tough, Fearsome) -> next copy from hand enters at Lv2
+        val tryndBoard = UnitOnBoard(
+            instanceId = "u_trynd_1",
+            template = CardCatalog.getCard("card_tryndamere"),
+            ownerIsPlayer = true,
+            power = 8,
+            health = 6,
+            maxHealth = 6,
+            keywords = setOf(Keyword.OVERWHELM)
+        )
+        val tryndHand = HandCardInstance(
+            instanceId = "hc_trynd_2",
+            template = CardCatalog.getCard("card_tryndamere"),
+            effectiveCost = 8,
+            keepAsUnitInHand = true
+        )
+        val afterTryndLv = CombatEngine.removeUnit(
+            CombatState(
+                encounterNode = node,
+                adventure = adv,
+                championId = "champ_tryndamere",
+                starLevel = 1,
+                equippedRelics = emptyList(),
+                activePowers = emptyList(),
+                mutators = emptyList(),
+                playerNexusHp = 30,
+                playerMaxHp = 30,
+                enemyNexusHp = 30,
+                enemyMaxHp = 30,
+                playerMana = 10,
+                playerMaxMana = 10,
+                playerBoard = listOf(tryndBoard),
+                playerHand = listOf(tryndHand),
+                phase = CombatPhase.MAIN_ACTION_PHASE,
+                priorityHolder = PriorityHolder.PLAYER
+            ),
+            unitId = "u_trynd_1",
+            isEnemy = false,
+            logs = mutableListOf()
+        )
+        assertTrue(afterTryndLv.leveledUpPlayerChampionIds.contains("card_tryndamere"))
+        val afterSecondTrynd = CombatEngine.playCardFromHand(
+            afterTryndLv.copy(priorityHolder = PriorityHolder.PLAYER),
+            "hc_trynd_2"
+        )
+        val secondTrynd = afterSecondTrynd.playerBoard.last()
+        assertTrue(secondTrynd.isLeveledUp)
+        assertEquals(9, secondTrynd.power)
+        assertEquals(9, secondTrynd.health)
+        assertTrue(secondTrynd.keywords.containsAll(listOf(Keyword.OVERWHELM, Keyword.TOUGH, Keyword.FEARSOME)))
+
+        // 3. Enemy leveling up a champion does NOT leak to Player side, and Enemy's next copy enters at Lv2
+        val enemyViego = UnitOnBoard("e_v1", CardCatalog.getCard("card_viego"), false, 6, 5, 5, setOf(Keyword.FEARSOME))
+        val enemySacrifice = UnitOnBoard("e_sac", CardCatalog.getCard("card_cithria"), false, 20, 5, 5, emptySet())
+        val afterEnemyViegoLv = CombatEngine.removeUnit(
+            CombatState(
+                encounterNode = node,
+                adventure = adv,
+                championId = "champ_garen",
+                starLevel = 1,
+                equippedRelics = emptyList(),
+                activePowers = emptyList(),
+                mutators = emptyList(),
+                playerNexusHp = 30,
+                playerMaxHp = 30,
+                enemyNexusHp = 30,
+                enemyMaxHp = 30,
+                enemyBoard = listOf(enemyViego, enemySacrifice),
+                playerHand = listOf(HandCardInstance("hc_p_viego", CardCatalog.getCard("card_viego"), effectiveCost = 6)),
+                playerMana = 10,
+                playerMaxMana = 10,
+                phase = CombatPhase.MAIN_ACTION_PHASE,
+                priorityHolder = PriorityHolder.PLAYER
+            ),
+            unitId = "e_sac",
+            isEnemy = true,
+            logs = mutableListOf()
+        )
+        assertTrue(afterEnemyViegoLv.leveledUpEnemyChampionIds.contains("card_viego"))
+        assertFalse(afterEnemyViegoLv.leveledUpPlayerChampionIds.contains("card_viego"))
+        val afterSecondEnemyViego = CombatEngine.summonEnemyUnitFromPool(
+            afterEnemyViegoLv,
+            CardCatalog.getCard("card_viego"),
+            spendMana = 0,
+            logs = mutableListOf()
+        )
+        val newEnemyViego = afterSecondEnemyViego.enemyBoard.last { it.template.id == "card_viego" }
+        assertTrue(newEnemyViego.isLeveledUp)
+        // Base 6|5 + 1|1 (Encroaching Mist from sacrifice death) + 1|1 (Lv2 bonus) = 8|7
+        assertEquals(8, newEnemyViego.power)
+        assertEquals(7, newEnemyViego.health)
+        // Player's Viego must still enter at Lv1
+        val afterPlayerViego = CombatEngine.playCardFromHand(afterEnemyViegoLv, "hc_p_viego")
+        assertFalse(afterPlayerViego.playerBoard.single().isLeveledUp)
+    }
+
+    @Test
+    fun `viego accumulates 20 total dead ally power across turns and stays Lv1 at round 3 if under 20`() {
+        val adv = AdventureCatalog.getAdventure("adv_demacia_outskirts")
+        val node = adv.mapNodes.first { it.id == "d_fight_1a" }
+
+        val playerViego = UnitOnBoard(
+            instanceId = "p_viego",
+            template = CardCatalog.getCard("card_viego"), // 6|5
+            ownerIsPlayer = true,
+            power = 6,
+            health = 5,
+            maxHealth = 5,
+            keywords = setOf(Keyword.FEARSOME)
+        )
+        val turn1Ally5Power = UnitOnBoard(
+            instanceId = "p_ally_5",
+            template = CardCatalog.getCard("card_cithria"),
+            ownerIsPlayer = true,
+            power = 5,
+            health = 2,
+            maxHealth = 2,
+            keywords = emptySet()
+        )
+        val turn2Ally18Ephemeral = UnitOnBoard(
+            instanceId = "p_ally_18",
+            template = CardCatalog.getCard("card_cithria"),
+            ownerIsPlayer = true,
+            power = 18,
+            health = 4,
+            maxHealth = 4,
+            keywords = setOf(Keyword.EPHEMERAL)
+        )
+        val enemyFollower = UnitOnBoard(
+            instanceId = "e_target",
+            template = CardCatalog.getCard("card_cithria"),
+            ownerIsPlayer = false,
+            power = 4,
+            health = 4,
+            maxHealth = 4,
+            keywords = emptySet()
+        )
+
+        // Turn 1: 5-power ally dies -> Viego accumulates 5/20 (still Lv 1)
+        var state = CombatState(
+            encounterNode = node,
+            adventure = adv,
+            championId = "champ_garen",
+            starLevel = 1,
+            equippedRelics = emptyList(),
+            activePowers = emptyList(),
+            mutators = emptyList(),
+            round = 1,
+            playerNexusHp = 30,
+            playerMaxHp = 30,
+            enemyNexusHp = 30,
+            enemyMaxHp = 30,
+            playerMana = 6,
+            playerMaxMana = 6,
+            playerBoard = listOf(playerViego, turn1Ally5Power),
+            enemyBoard = listOf(enemyFollower),
+            playerHand = listOf(HandCardInstance("hc_viego_copy", CardCatalog.getCard("card_viego"), effectiveCost = 6)),
+            phase = CombatPhase.MAIN_ACTION_PHASE,
+            priorityHolder = PriorityHolder.PLAYER
+        )
+        state = CombatEngine.removeUnit(state, "p_ally_5", isEnemy = false, logs = mutableListOf())
+        val viegoAfterT1 = state.playerBoard.first { it.instanceId == "p_viego" }
+        assertEquals(5, viegoAfterT1.levelProgress)
+        assertFalse(viegoAfterT1.isLeveledUp)
+
+        // Advance without reaching 20 power to Round 3 -> Viego must NOT false-level via generic round >= 3 fallback!
+        val checkUnder20AtR3 = CombatEngine.checkChampionLevelUps(state.copy(round = 3), mutableListOf())
+        assertFalse(checkUnder20AtR3.playerBoard.first { it.instanceId == "p_viego" }.isLeveledUp)
+
+        // Turn 2: 18-power Ephemeral ally on board dies at End of Round 2 -> Viego reaches 5 + Mist(2) + 18 >= 20 -> levels up!
+        val turn2State = state.copy(
+            round = 2,
+            playerBoard = state.playerBoard.filterNot { it.template.id == "card_encroaching_mist" } + turn2Ally18Ephemeral
+        )
+        val turn3State = CombatEngine.advanceToNextRound(turn2State, mutableListOf())
+        assertEquals(3, turn3State.round)
+        val viegoTurn3 = turn3State.playerBoard.first { it.instanceId == "p_viego" }
+        assertTrue(viegoTurn3.isLeveledUp)
+        assertTrue(viegoTurn3.levelProgress >= 20)
+        assertTrue(turn3State.leveledUpPlayerChampionIds.contains("card_viego"))
+        // Viego Lv2 immediately stole enemy follower at Turn 3 Round Start
+        assertTrue(turn3State.playerBoard.any { it.instanceId == "e_target" })
+        assertFalse(turn3State.enemyBoard.any { it.instanceId == "e_target" })
+
+        // Playing another Viego in the same match summons it immediately at Lv 2
+        val afterSecondViego = CombatEngine.playCardFromHand(
+            turn3State.copy(playerMana = 10, playerMaxMana = 10, priorityHolder = PriorityHolder.PLAYER),
+            "hc_viego_copy"
+        )
+        val secondViego = afterSecondViego.playerBoard.last { it.template.id == "card_viego" }
+        assertTrue(secondViego.isLeveledUp)
+    }
+
+    @Test
+    fun `tryndamere 6 star doubled ally keeps remaining damaged health when temp buff expires next turn`() {
+        val adv = AdventureCatalog.getAdventure("adv_demacia_outskirts")
+        val node = adv.mapNodes.first { it.id == "d_fight_1a" }
+
+        // 4/4 ally summoned under Tryndamere 6★ -> doubled to 8/8 for the round
+        val ally4x4Template = CardCatalog.getCard("card_cithria").copy(
+            cost = 3,
+            basePower = 4,
+            baseHealth = 4,
+            keywords = emptySet()
+        )
+        val allyHandCard = HandCardInstance(
+            instanceId = "hc_4_4",
+            template = ally4x4Template,
+            effectiveCost = 3
+        )
+        val enemy6x5 = UnitOnBoard(
+            instanceId = "e_6_5",
+            template = CardCatalog.getCard("card_cithria"),
+            ownerIsPlayer = false,
+            power = 6,
+            health = 5,
+            maxHealth = 5,
+            keywords = emptySet()
+        )
+
+        var state = CombatState(
+            encounterNode = node,
+            adventure = adv,
+            championId = "champ_tryndamere",
+            starLevel = 6,
+            equippedRelics = emptyList(),
+            activePowers = emptyList(),
+            mutators = emptyList(),
+            round = 1,
+            playerNexusHp = 40,
+            playerMaxHp = 40,
+            enemyNexusHp = 30,
+            enemyMaxHp = 30,
+            playerMana = 5,
+            playerMaxMana = 5,
+            playerHasAttackToken = true,
+            playerHand = listOf(allyHandCard),
+            enemyBoard = listOf(enemy6x5),
+            phase = CombatPhase.MAIN_ACTION_PHASE,
+            priorityHolder = PriorityHolder.PLAYER
+        )
+
+        state = CombatEngine.playCardFromHand(state, "hc_4_4")
+        val buffedAlly = state.playerBoard.single()
+        assertEquals(8, buffedAlly.power)
+        assertEquals(8, buffedAlly.health)
+        assertEquals(8, buffedAlly.maxHealth)
+
+        // Attack 6/5 blocker -> ally takes 6 damage and becomes 8/2 (enemy 6/5 dies)
+        val combatState = CombatEngine.resolveCombatResolution(
+            state.copy(
+                attackingUnitIds = listOf(buffedAlly.instanceId),
+                blockPairings = mapOf(buffedAlly.instanceId to "e_6_5")
+            ),
+            playerIsAttacking = true,
+            logs = mutableListOf()
+        )
+        val damagedAlly = combatState.playerBoard.single()
+        assertEquals(8, damagedAlly.power)
+        assertEquals(2, damagedAlly.health)
+        assertEquals(8, damagedAlly.maxHealth)
+        assertTrue(combatState.enemyBoard.isEmpty())
+
+        // Next turn: temp +4|+4 expires -> 8/2 becomes 4/2 (maxHealth = 4, health = 2), NOT killed!
+        val nextTurn = CombatEngine.advanceToNextRound(combatState, mutableListOf())
+        val survivingAlly = nextTurn.playerBoard.single()
+        assertEquals(4, survivingAlly.power)
+        assertEquals(2, survivingAlly.health)
+        assertEquals(4, survivingAlly.maxHealth)
+
+        // Also verify when remaining HP exceeds permanent maxHealth (e.g., 8/6 -> clamps to 4/4)
+        val lightlyDamagedState = combatState.copy(
+            playerBoard = listOf(damagedAlly.copy(health = 6))
+        )
+        val nextTurnLight = CombatEngine.advanceToNextRound(lightlyDamagedState, mutableListOf())
+        val clampedAlly = nextTurnLight.playerBoard.single()
+        assertEquals(4, clampedAlly.power)
+        assertEquals(4, clampedAlly.health)
+        assertEquals(4, clampedAlly.maxHealth)
+    }
+
 }
+
+
 
