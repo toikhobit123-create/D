@@ -1335,7 +1335,7 @@ fun HandShuffleChoiceDialog(
         titleContentColor = AccentGold,
         title = {
             Text(
-                text = "$title — Chọn 1 lá trên tay",
+                text = "$title — Chọn 1 lá Thổi Bay",
                 fontFamily = CinzelFontFamily,
                 fontWeight = FontWeight.Bold,
                 color = AccentGold
@@ -1348,6 +1348,12 @@ fun HandShuffleChoiceDialog(
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
+                Text(
+                    text = "Chọn 1 lá bài bất kỳ trên tay để Thổi Bay (tráo vào bộ bài), sau đó rút ngẫu nhiên 1 bài quân trong bộ bài triệu hồi lên sân:",
+                    fontFamily = PlusJakartaSansFamily,
+                    fontSize = 13.sp,
+                    color = TextPrimary
+                )
                 handCards.forEach { card ->
                     Button(
                         onClick = { onChoose(card.instanceId) },

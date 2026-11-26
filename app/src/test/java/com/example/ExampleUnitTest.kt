@@ -6240,7 +6240,7 @@ class ExampleUnitTest {
         assertNotNull(afterCastCta.pendingHandShuffleChoice)
         assertEquals(listOf("hc_fodder"), afterCastCta.pendingHandShuffleChoice!!.candidateInstanceIds)
 
-        // Deterministic verification that keepAsUnitInHand keeps a Champion drawn by Lệnh Nhập Ngũ playable onto board (2+ Tryndameres!)
+        // Verify Lệnh Nhập Ngũ: Thổi Bay (tráo vào bộ bài) chosen hand card & summon random unit from deck directly onto board (2+ Tryndameres!)
         val ctaTryndState = CombatState(
             encounterNode = node,
             adventure = adv,
@@ -6260,21 +6260,23 @@ class ExampleUnitTest {
             playerBoard = listOf(existingTryndOnBoard),
             playerHand = listOf(callCard, HandCardInstance("hc_hand_trynd", CardCatalog.getCard("card_tryndamere"), effectiveCost = 8, keepAsUnitInHand = true)),
             playerDrawPile = listOf(deckTrynd),
+            playerGraveyard = emptyList(),
             phase = CombatPhase.MAIN_ACTION_PHASE,
             priorityHolder = PriorityHolder.PLAYER
         )
         val afterCtaPlayed = CombatEngine.playCardFromHand(ctaTryndState, "hc_cta")
         assertNotNull(afterCtaPlayed.pendingHandShuffleChoice)
-        val afterShuffleTrynd = CombatEngine.resolveHandShuffleChoice(afterCtaPlayed, "hc_hand_trynd")
-        assertNull(afterShuffleTrynd.pendingHandShuffleChoice)
-        assertTrue(afterShuffleTrynd.playerHasAttackToken)
-        val drawnChamp = afterShuffleTrynd.playerHand.single()
-        assertEquals("card_tryndamere", drawnChamp.template.id)
-        assertTrue(drawnChamp.keepAsUnitInHand)
-        assertEquals(CardType.CHAMPION, drawnChamp.template.type)
-        val afterSecondTrynd = CombatEngine.playCardFromHand(afterShuffleTrynd.copy(playerMana = 8), drawnChamp.instanceId)
-        assertEquals(2, afterSecondTrynd.playerBoard.count { it.template.id == "card_tryndamere" })
-        val secondOnBoard = afterSecondTrynd.playerBoard.last()
+        val afterCtaResolved = CombatEngine.resolveHandShuffleChoice(afterCtaPlayed, "hc_hand_trynd")
+        assertNull(afterCtaResolved.pendingHandShuffleChoice)
+        assertTrue(afterCtaResolved.playerHasAttackToken)
+        // Chosen card was shuffled into deck (1 left in deck, 1 summoned onto board) and NOT placed in graveyard
+        assertTrue(afterCtaResolved.playerHand.isEmpty())
+        assertEquals(1, afterCtaResolved.playerDrawPile.size)
+        assertEquals("card_tryndamere", afterCtaResolved.playerDrawPile.single().template.id)
+        assertFalse(afterCtaResolved.playerGraveyard.any { it.id == "card_tryndamere" })
+        // Drawn Tryndamere was summoned directly onto board with 6★ stat doubling (16|12)
+        assertEquals(2, afterCtaResolved.playerBoard.count { it.template.id == "card_tryndamere" })
+        val secondOnBoard = afterCtaResolved.playerBoard.last()
         assertEquals(16, secondOnBoard.power)
         assertEquals(12, secondOnBoard.health)
 
@@ -6330,21 +6332,53 @@ class ExampleUnitTest {
         assertTrue(leveledTrynd.keywords.containsAll(setOf(Keyword.OVERWHELM, Keyword.TOUGH, Keyword.FEARSOME)))
         assertEquals("card_tryndamere_battle_fury", afterLethal.playerHand.single().template.id)
 
-        // Shuffling a transformed Champion Spell via Lệnh Nhập Ngũ unwraps it back to Champion in deck
-        // and keeps it as a playable Champion unit if redrawn
-        val ctaForSpell = HandCardInstance("hc_cta_unwrap", CardCatalog.getCard("card_call_to_arms"), effectiveCost = 0)
+        // Lệnh Nhập Ngũ: any card type (spell, landmark, unit, champion) in hand can be chosen for Thổi Bay;
+        // deck draw ONLY pulls unit/champion cards onto board and NEVER draws spells or landmarks
+        val handSpell = HandCardInstance("hc_hand_spell", CardCatalog.getCard("card_phong_han"), effectiveCost = 1)
+        val handLandmark = HandCardInstance("hc_hand_landmark", CardCatalog.getCard("card_ancient_preparations"), effectiveCost = 1)
+        val ctaDeckSpell = HandCardInstance("hc_cta_deck_spell", CardCatalog.getCard("card_phong_han"), effectiveCost = 1)
+        val ctaDeckLandmark = HandCardInstance("hc_cta_deck_landmark", CardCatalog.getCard("card_ancient_preparations"), effectiveCost = 1)
+        val deckPoro = HandCardInstance("hc_deck_poro", CardCatalog.getCard("card_mighty_poro"), effectiveCost = 3)
+        val ctaMixedDeck = HandCardInstance("hc_cta_mixed", CardCatalog.getCard("card_call_to_arms"), effectiveCost = 0)
+        val mixedState = sixStarState.copy(
+            playerHand = listOf(ctaMixedDeck, handSpell, handLandmark),
+            playerDrawPile = listOf(ctaDeckSpell, ctaDeckLandmark, deckPoro),
+            playerBoard = listOf(existingTryndOnBoard),
+            playerGraveyard = emptyList()
+        )
+        val pendingMixed = CombatEngine.playCardFromHand(mixedState, "hc_cta_mixed")
+        assertEquals(setOf(handSpell.instanceId, handLandmark.instanceId), pendingMixed.pendingHandShuffleChoice!!.candidateInstanceIds.toSet())
+        val afterMixedCta = CombatEngine.resolveHandShuffleChoice(pendingMixed, handSpell.instanceId)
+        assertEquals(listOf(handLandmark.instanceId), afterMixedCta.playerHand.map { it.instanceId })
+        assertEquals(setOf("hc_cta_deck_spell", "hc_cta_deck_landmark", "hc_hand_spell"), afterMixedCta.playerDrawPile.map { it.instanceId }.toSet())
+        assertTrue(afterMixedCta.playerBoard.any { it.template.id == "card_mighty_poro" })
+
+        val ctaSpellAndLandmarkOnly = HandCardInstance("hc_cta_no_units", CardCatalog.getCard("card_call_to_arms"), effectiveCost = 0)
+        val noUnitsDeckState = sixStarState.copy(
+            playerHand = listOf(ctaSpellAndLandmarkOnly, handLandmark),
+            playerDrawPile = listOf(ctaDeckSpell),
+            playerBoard = listOf(existingTryndOnBoard)
+        )
+        val pendingNoUnits = CombatEngine.playCardFromHand(noUnitsDeckState, "hc_cta_no_units")
+        val afterNoUnitsCta = CombatEngine.resolveHandShuffleChoice(pendingNoUnits, handLandmark.instanceId)
+        assertTrue(afterNoUnitsCta.playerHand.isEmpty())
+        assertEquals(setOf("hc_cta_deck_spell", "hc_hand_landmark"), afterNoUnitsCta.playerDrawPile.map { it.instanceId }.toSet())
+        assertEquals(1, afterNoUnitsCta.playerBoard.size)
+
+        val ctaUnwrap = HandCardInstance("hc_cta_unwrap", CardCatalog.getCard("card_call_to_arms"), effectiveCost = 0)
         val unwrapState = CombatEngine.syncChampionSpellsInHand(
             sixStarState.copy(
-                playerHand = listOf(ctaForSpell, normalTryndInHand),
+                playerHand = listOf(ctaUnwrap, normalTryndInHand),
                 playerDrawPile = emptyList(),
                 playerBoard = listOf(existingTryndOnBoard)
             )
         )
         assertEquals("card_tryndamere_battle_fury", unwrapState.playerHand[1].template.id)
         val pendingUnwrap = CombatEngine.playCardFromHand(unwrapState, "hc_cta_unwrap")
-        val afterUnwrapShuffle = CombatEngine.resolveHandShuffleChoice(pendingUnwrap, normalTryndInHand.instanceId)
-        assertEquals("card_tryndamere", afterUnwrapShuffle.playerHand.single().template.id)
-        assertTrue(afterUnwrapShuffle.playerHand.single().keepAsUnitInHand)
+        val afterUnwrapCta = CombatEngine.resolveHandShuffleChoice(pendingUnwrap, normalTryndInHand.instanceId)
+        assertTrue(afterUnwrapCta.playerHand.isEmpty())
+        assertTrue(afterUnwrapCta.playerDrawPile.isEmpty())
+        assertEquals(2, afterUnwrapCta.playerBoard.count { it.template.id == "card_tryndamere" })
     }
 
 }

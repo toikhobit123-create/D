@@ -280,7 +280,7 @@ data class CombatState(
 
         val blockReason = when {
             pendingTransformChoice != null -> "Hãy chọn bài quân biến đổi trước"
-            pendingHandShuffleChoice != null -> "Hãy chọn 1 lá bài trên tay để xáo vào bộ bài trước"
+            pendingHandShuffleChoice != null -> "Hãy chọn 1 lá bài trên tay để Thổi Bay (tráo vào bộ bài) trước"
             card.template.effectType == CardEffectType.CALL_TO_ARMS_EFFECT && playerHand.size <= 1 ->
                 "Cần ít nhất 1 lá bài khác trên tay"
             !hasEnoughMana -> if (payWithHealth) {

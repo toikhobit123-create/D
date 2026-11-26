@@ -5951,34 +5951,46 @@ object CombatEngine {
         val chosenCard = state.playerHand.find { it.instanceId == chosenHandInstanceId } ?: return state
         val logs = state.combatLog.toMutableList()
 
+        // Thổi Bay: tráo lá bài đã chọn từ tay vào bộ bài (hoàn nguyên Phép Anh Hùng thành Anh Hùng nếu có)
         val remainingHand = state.playerHand.filterNot { it.instanceId == chosenHandInstanceId }
-        val cardToShuffle = (chosenCard.transformedFromCard?.copy(
-            instanceId = chosenCard.instanceId,
-            isFleeting = chosenCard.isFleeting
-        ) ?: chosenCard).copy(keepAsUnitInHand = false)
-        val updatedPile = state.playerDrawPile.toMutableList().apply {
-            add(if (isEmpty()) 0 else Random.nextInt(size + 1), cardToShuffle)
+        val cardToShuffle = if (chosenCard.transformedFromCard != null) {
+            chosenCard.transformedFromCard.copy(
+                instanceId = chosenCard.instanceId,
+                isFleeting = chosenCard.isFleeting
+            )
+        } else {
+            chosenCard
         }
-        logs.add("${pending.sourceSpellName}: Xáo ${cardToShuffle.template.name} vào vị trí ngẫu nhiên trong bộ bài.")
-
-        var nextHand = remainingHand
-        if (updatedPile.isNotEmpty()) {
-            val drawn = updatedPile.removeAt(Random.nextInt(updatedPile.size))
-            // Giữ nguyên dạng bài quân nếu rút trúng Tướng qua Lệnh Nhập Ngũ để có thể gọi 2+ Tướng lên sân
-            val keptDrawn = if (drawn.template.isChampion) drawn.copy(keepAsUnitInHand = true) else drawn
-            if (nextHand.size < 10) {
-                nextHand = nextHand + keptDrawn
-                logs.add("${pending.sourceSpellName}: Rút ngẫu nhiên ${keptDrawn.template.name}!")
-            } else {
-                logs.add("${pending.sourceSpellName}: Tay đầy (10 lá), ${keptDrawn.template.name} bị thiêu rụi!")
-            }
-        }
+        val updatedPile = state.playerDrawPile.toMutableList()
+        val insertIdx = if (updatedPile.isEmpty()) 0 else Random.nextInt(updatedPile.size + 1)
+        updatedPile.add(insertIdx, cardToShuffle)
+        logs.add("${pending.sourceSpellName}: Thổi Bay — tráo ${cardToShuffle.template.name} từ tay vào bộ bài.")
 
         var s = state.copy(
-            playerHand = nextHand,
+            playerHand = remainingHand,
             playerDrawPile = updatedPile,
             pendingHandShuffleChoice = null
         )
+
+        // Chỉ rút ngẫu nhiên bài quân (UNIT hoặc CHAMPION) từ bộ bài lên sân, không rút phép hay địa danh
+        val unitIndices = updatedPile.mapIndexedNotNull { idx, c ->
+            if (c.template.type == CardType.UNIT || c.template.type == CardType.CHAMPION) idx else null
+        }
+
+        if (unitIndices.isNotEmpty()) {
+            val chosenPileIdx = unitIndices[Random.nextInt(unitIndices.size)]
+            val drawnUnitCard = updatedPile.removeAt(chosenPileIdx)
+            s = s.copy(playerDrawPile = updatedPile)
+            if (s.playerBoard.size < 6) {
+                val (summonedState, _) = summonPlayerUnit(s, drawnUnitCard, logs)
+                s = summonedState
+                logs.add("${pending.sourceSpellName}: Rút ngẫu nhiên bài quân ${drawnUnitCard.template.name} từ bộ bài triệu hồi lên sân!")
+            } else {
+                logs.add("${pending.sourceSpellName}: Hàng chờ đã đầy (6/6), ${drawnUnitCard.template.name} bị thiêu rụi!")
+            }
+        } else {
+            logs.add("${pending.sourceSpellName}: Bộ bài không có bài quân nào để rút lên sân!")
+        }
 
         // Tryndamere 6★: Tập Hợp (chỉ nhận Attack Token nếu chưa có; giữ nguyên lượt địch nếu địch đang có)
         if (s.championId == "champ_tryndamere" && s.starLevel >= 6 && !s.playerHasAttackToken) {
@@ -5986,6 +5998,7 @@ object CombatEngine {
             logs.add("Hiệp Ước Huyết Thống (Tryndamere 6★): Nhận lượt tiến công!")
         }
 
+        s = checkChampionLevelUps(s, logs)
         s = syncChampionSpellsInHand(s)
         return checkGameOver(s.copy(combatLog = logs.takeLast(16)))
     }

@@ -1188,7 +1188,7 @@ object CardCatalog {
         CardTemplate(
             id = "card_call_to_arms", name = "Lệnh Nhập Ngũ", region = Region.FRELJORD, type = CardType.SPELL,
             cost = 5, spellSpeed = SpellSpeed.FOCUS,
-            description = "Tập Trung. Chọn 1 lá trên tay, xáo vào vị trí ngẫu nhiên trong bộ bài, sau đó rút ngẫu nhiên 1 lá bài.",
+            description = "Tập Trung. Chọn 1 lá bất kỳ trên tay để Thổi Bay (tráo vào bộ bài), sau đó rút ngẫu nhiên 1 bài quân trong bộ bài triệu hồi lên sân (không rút phép).",
             effectType = CardEffectType.CALL_TO_ARMS_EFFECT, effectValue = 1,
             isCollectibleReward = false, rarity = Rarity.EPIC
         )
